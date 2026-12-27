@@ -10,6 +10,7 @@ import sqlite3
 import stat
 import time
 from contextlib import contextmanager
+from functools import cached_property
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -282,6 +283,24 @@ class Store:
     @property
     def ttl(self):
         return self.config.get("ttl", 1800)
+
+    @cached_property
+    def conversations(self):
+        from .threads import conversations
+
+        return conversations(self.repo, time.time() - self.ttl)
+
+    def phase(self, row, now):
+        """T3 knows when a conversation closes. Elsewhere only a long silence tells."""
+        info = row["details"]
+        lineage = (json.loads(info) if isinstance(info, str) else info).get("lineage")
+        if row["status"] not in ("active", "pending", "blocked") or lineage not in self.conversations:
+            return phase(row, now, self.ttl)
+        closed = self.conversations[lineage]
+        return row["status"] if closed is None or row["seen"] > closed else "ended"
+
+    def is_open(self, lineage):
+        return self.conversations.get(lineage, 0) is None
 
     def configure(self, changes):
         if not isinstance(changes, dict) or changes.keys() - {
@@ -687,7 +706,7 @@ class Store:
         ):
             row = dict(r)
             row["details"] = json.loads(row["details"])
-            row["phase"] = phase(row, now, self.ttl)
+            row["phase"] = self.phase(row, now)
             if (
                 row["phase"] not in FINAL
                 and row["tree"] in alive

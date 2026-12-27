@@ -29,7 +29,6 @@ from .state import (
     actor_id,
     in_scope,
     lineage_id,
-    phase,
 )
 
 INPUT_LIMIT = 2 << 20
@@ -141,7 +140,7 @@ def _guard(db, who, deletes, files):
             now = int(time.time())
             meta = json.loads(row["meta"])
             if (
-                phase(row, now, db.ttl) == "active"
+                db.phase(row, now) == "active"
                 and 0 <= now - row["edited_at"] <= db.ttl
                 and meta.get("differs_from_head")
                 and meta.get("stamp") == current
@@ -197,7 +196,7 @@ def _past_author(db, who, versions, lineage):
         stamp = json.loads(row["meta"]).get("stamp")
         version = digest(row["path"], stamp) if stamp else None
         if version in versions and json.loads(row["details"]).get("lineage") != lineage:
-            live = phase(row, now, db.ttl) in LIVE
+            live = db.phase(row, now) in LIVE
             found.setdefault(version, (row["client"], row["actor"], live))
     return found
 
@@ -443,6 +442,9 @@ def handle(client, payload, *, deliver=None):
                 return {}
             who = actor_id(repo, client, info["session"])
             if event == "SessionEnd":
+                # T3 stops the process of a quiet conversation and starts it again with the next message.
+                if db.is_open(lineage):
+                    return {}
                 if db.own(who):
                     db.update(who, client, event=event)
                 db.end_lineage(client, lineage)

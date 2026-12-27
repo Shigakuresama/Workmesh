@@ -12,7 +12,7 @@ from .intent import branch_notes, references, topic_terms
 from .origins import source as input_source
 from .privacy import current_stamp, digest, label, public_note, safe_path
 from .snapshot import _ref_node, describe, snapshot
-from .state import KINDS, actor_id, phase
+from .state import KINDS, actor_id
 
 
 def paths_in(db, paths, *, cwd=None, strict=True):
@@ -236,12 +236,14 @@ def session_nodes(db, *, verify=True):
             ):
                 touch["seen"] = renewal["at"]
                 renewals.append((touch, renewal))
-        # Plans expire. A still-active session may own a longer-running verified
-        # edit. Recheck its stamp before suppressing the corresponding Git layer.
+        # Plans expire, except while T3 keeps the conversation open. A still-active session may own a
+        # longer-running verified edit. Recheck its stamp before suppressing the corresponding Git layer.
+        kept = db.is_open(row["details"].get("lineage"))
         touches = {
             p: f
             for p, f in touches.items()
             if 0 <= now - f["seen"] <= _lifetime(f["mode"], db.ttl)
+            or (kept and f["mode"] == "plan")
             or (verify and f["mode"] == "edit" and f["meta"].get("stamp") and f["seen"] <= now)
         }
         if verify:
@@ -516,7 +518,7 @@ def report(
     nodes = reconcile(actors, snap["nodes"])
     base = dict(snap["base"], advanced=False)
     own = db.own(focus) if focus else None
-    renew_plan = bool(own and phase(own, int(time.time()), db.ttl) not in LIVE)
+    renew_plan = bool(own and db.phase(own, int(time.time())) not in LIVE)
     if own and db.repo.base_oid and own["base_oid"] and own["base_oid"] != db.repo.base_oid:
         base["advanced"] = True
         base["integrated"] = not base["behind"] and not base.get("unrelated") and not base["unavailable"]

@@ -11,7 +11,7 @@ from .analysis import DISPUTES, dispute
 from .intent import contrast
 from .origins import recheck_input, source
 from .privacy import digest, encode, public_note
-from .state import DAY, phase
+from .state import DAY
 
 LEASE = 600
 CLIENT = {"codex": "Codex", "claude": "Claude", "antigravity": "Antigravity", "cli": "CLI", "mcp": "MCP"}
@@ -374,7 +374,7 @@ def coordinate(
             if (
                 not current
                 or current["revision"] != by_id[actor]["revision"]
-                or phase(current, now, db.ttl) not in ("active", "pending", "blocked")
+                or db.phase(current, now) not in ("active", "pending", "blocked")
             ):
                 raise ValueError("The sessions changed. Check status again.")
             turns[actor] = json.loads(current["details"]).get("input_turn")
