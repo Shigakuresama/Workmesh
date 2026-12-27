@@ -147,7 +147,7 @@ class SetupTest(unittest.TestCase):
         def collision(base, path, before, after, mode):
             if path == self.codex:
                 path.write_text('{"late":true}')
-            original(base, path, before, after, mode)
+            return original(base, path, before, after, mode)
 
         with (
             patch.dict(os.environ, self.env),
@@ -181,6 +181,30 @@ class SetupTest(unittest.TestCase):
         with patch("workmesh.install.readable", side_effect=race), self.assertRaises(install.Conflict):
             install._atomic(self.home, self.codex, None, b"{}", 0o600)
         self.assertEqual(self.codex.read_text(), '{"parallel":true}')
+
+    def test_failed_unlink_after_publish_does_not_leave_a_dangling_hook(self):
+        from unittest.mock import patch
+
+        from workmesh import install
+
+        self.codex.unlink()
+        original = Path.unlink
+
+        def locked(temp, *args, **kwargs):
+            if temp.parent == self.codex.parent and temp.name.startswith(".workmesh-"):
+                raise PermissionError("locked temporary")
+            return original(temp, *args, **kwargs)
+
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(Path, "unlink", locked),
+            self.assertRaises((install.Conflict, PermissionError)),
+        ):
+            install.manage("install")
+        self.assertFalse(self.codex.exists())
+        self.assertFalse(self.bin.exists())
+        self.assertEqual(self.agy.read_bytes(), self.initial[self.agy])
+        self.assertEqual(self.claude.read_bytes(), self.initial[self.claude])
 
     def test_configuration_keeps_the_original_used_to_merge_hooks(self):
         from unittest.mock import patch

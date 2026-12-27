@@ -349,7 +349,7 @@ class Store:
             # Once the session is gone, a sourced decision can outlive its author.
             # Never remove the only evidence that a decision was withdrawn first.
             self.db.execute(
-                "DELETE FROM declarations WHERE actor IN "
+                "DELETE FROM declarations WHERE stamp NOT GLOB 'prior:*' AND actor IN "
                 "(SELECT id FROM sessions WHERE seen < ? AND status IN ('abandoned','superseded'))",
                 (now - 14 * DAY,),
             )
@@ -488,10 +488,19 @@ class Store:
                 and old["status"] in ("abandoned", "superseded")
                 and (reset or (status and status not in ("abandoned", "superseded")))
             ):
-                self.db.execute("DELETE FROM declarations WHERE actor=?", (actor,))
+                self.db.execute(
+                    "DELETE FROM declarations WHERE actor=? AND stamp NOT GLOB 'prior:*'", (actor,)
+                )
             if reset:
                 self.db.execute("DELETE FROM touches WHERE actor=?", (actor,))
                 self.db.execute("DELETE FROM declarations WHERE actor=? AND kind!='decide'", (actor,))
+                # Distinguish inherited decisions even when two tasks start in
+                # the same second. A new decision for that key replaces this tag.
+                self.db.execute(
+                    "UPDATE declarations SET stamp='prior:' || stamp "
+                    "WHERE actor=? AND stamp NOT GLOB 'prior:*'",
+                    (actor,),
+                )
                 self.db.execute("DELETE FROM notices WHERE actor=?", (actor,))
                 old = None
             prior = old or {}
@@ -709,7 +718,9 @@ class Store:
             if row["source"] and row["source"] not in allowed.get(selected_root(row), ()):
                 continue
             tree = contexts.get(row["tree"])
-            if row["status"] in ("abandoned", "superseded"):
+            inherited = row["stamp"].startswith("prior:")
+            row["stamp"] = row["stamp"].removeprefix("prior:")
+            if row["status"] in ("abandoned", "superseded") and not inherited:
                 validity = "superseded"
             elif not tree or row["branch"] != tree["branch"]:
                 validity = "other-context"

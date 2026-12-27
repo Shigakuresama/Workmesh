@@ -48,7 +48,7 @@ def parse(raw):
     return doc
 
 
-def readable(base, path):
+def readable(base, path, *, publishing=None):
     if ".." in path.parts or not path.is_relative_to(base):
         raise Conflict("Ruta fuera de la instalación.")
     if os.name == "nt":
@@ -64,10 +64,14 @@ def readable(base, path):
         s = path.lstat()
     except FileNotFoundError:
         return None
+    if publishing is not None and (
+        publishing.parent != path.parent or not os.path.samestat(s, publishing.lstat())
+    ):
+        raise Conflict(f"Otro proceso actualizó {path}.")
     if (
         not stat.S_ISREG(s.st_mode)
         or (os.name != "nt" and s.st_uid != os.getuid())
-        or s.st_nlink != 1
+        or s.st_nlink != (2 if publishing is not None else 1)
         or s.st_size > 4 << 20
     ):
         raise Conflict(f"Se conserva el archivo no administrado en {path}.")
@@ -212,10 +216,44 @@ def _atomic(base, path, before, after, mode):
                 os.link(tmp, path)
             except FileExistsError as exc:
                 raise Conflict(f"Otro proceso creó {path}.") from exc
+            return Path(tmp)
         else:
             os.replace(tmp, path)
-    finally:
+    except BaseException:
         Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def _apply(base, operations):
+    completed = []
+    pending = None
+    try:
+        for path, before, after, oldmode, mode in operations:
+            pending = _atomic(base, path, before, after, mode)
+            completed.append((path, before, after, oldmode))
+            if pending is not None:
+                pending.unlink()
+                pending = None
+    except BaseException:
+        failures = []
+        for path, before, after, oldmode in reversed(completed):
+            try:
+                # A failed POSIX unlink leaves exactly our two links to the new
+                # file. Never accept an unrelated hard link for a rollback.
+                if before is None and pending is not None:
+                    if readable(base, path, publishing=pending) == after:
+                        path.unlink()
+                elif readable(base, path) == after:
+                    backup = _atomic(base, path, after, before, oldmode)
+                    if backup is not None:
+                        backup.unlink()
+            except (OSError, Conflict) as exc:
+                # A locked recovery file must not prevent independent restorations.
+                failures.append(exc)
+            pending = None
+        if failures:
+            raise Conflict("Reversión incompleta. Revisa los archivos de recuperación.") from failures[0]
+        raise
 
 
 @contextmanager
@@ -424,29 +462,7 @@ def manage(action, clients=None, dry=False, linked_antigravity=False):
             )
         plan(receipt, new, expected=digest(original) if original is not None else None)
         if not dry:
-            completed = []
-            try:
-                for path, before, after, oldmode, mode in operations:
-                    backup = _atomic(base, path, before, after, mode)
-                    completed.append((path, before, after, oldmode))
-                    if backup is not None:
-                        backup.unlink()
-            except BaseException:
-                failures = []
-                for path, before, after, oldmode in reversed(completed):
-                    try:
-                        if readable(base, path) == after:
-                            backup = _atomic(base, path, after, before, oldmode)
-                            if backup is not None:
-                                backup.unlink()
-                    except (OSError, Conflict) as exc:
-                        # A locked recovery file must not prevent independent restorations.
-                        failures.append(exc)
-                if failures:
-                    raise Conflict(
-                        "Reversión incompleta. Revisa los archivos de recuperación."
-                    ) from failures[0]
-                raise
+            _apply(base, operations)
             if remove:
                 empty = {
                     p.parent

@@ -157,6 +157,27 @@ class StateTest(Project):
             db.prune()
             self.assertFalse(db.declarations())
 
+    def test_discarding_the_next_task_preserves_only_prior_confirmed_decisions(self):
+        db = self.store
+        db.update(self.a, "codex", declarations=[("decide", "stable", "v1", "common.ts")])
+        then = db.update(self.a, "codex", status="done")["seen"]
+        # The handoff and retirement can occur during the same second.
+        with patch("workmesh.state.time.time", return_value=then):
+            for name in ("next", "last"):
+                db.update(
+                    self.a, "codex", replace=True, declarations=[("decide", name, "v2", "common.ts")]
+                )
+                db.update(self.a, "codex", status="abandoned")
+                current = [r["name"] for r in db.declarations() if r["validity"] == "current"]
+                self.assertEqual(current, ["stable"])
+        with patch("workmesh.state.time.time", return_value=then + 15 * 86400):
+            db.prune()
+            self.assertEqual(
+                [(r["name"], r["validity"]) for r in db.declarations()], [("stable", "current")]
+            )
+            put(self.root, "common.ts", "source no longer matches")
+            self.assertNotEqual(db.declarations()[0]["validity"], "current")
+
     def test_expiry_and_corruption(self):
         db = self.store
         db.update(self.a, "codex")
