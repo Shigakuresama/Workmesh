@@ -33,6 +33,7 @@ class Project(unittest.TestCase):
             os.environ,
             {
                 "HOME": str(self.home),
+                "USERPROFILE": str(self.home),
                 "WORKMESH_HOME": str(self.home / "state"),
                 "GIT_CONFIG_GLOBAL": os.devnull,
                 "GIT_CONFIG_NOSYSTEM": "1",
