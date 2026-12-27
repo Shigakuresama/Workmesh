@@ -1,6 +1,10 @@
 # Windows nativo
 
-**En evaluación.** Hay código específico para Windows y una prueba portátil. Falta ejecutar la prueba en un equipo Windows y comprobar cada cliente real en el perfil previsto. Una prueba satisfactoria en macOS, Linux o WSL no acredita estos puntos.
+**Comprobado en un equipo.** El 27 de diciembre de 2026 la versión 1.4.0 pasó la prueba portátil en Windows 11 Pro 10.0.26300 con CPython 3.13.11 y Git 2.46, y se instaló en un perfil real limitado a un proyecto. Dos sesiones reales de Claude Code, cada una con su cuenta, se detectaron y recibieron `same-file` al editar el mismo archivo. Las herramientas MCP respondieron desde T3.
+
+**Pendiente.** Codex reconoce los cinco eventos, pero no los ejecuta hasta que la persona los aprueba en `/hooks`. Falta observar una sesión real de Codex y otra de Antigravity. Una prueba en macOS, Linux o WSL no acredita ningún punto de esta guía.
+
+**Coste observado.** Cada evento de edición tardó entre 0,7 y 1,4 segundos en ese equipo. En una edición hay dos, uno antes y otro después. Claude Code entrega al modelo el aviso previo junto con el resultado de la edición.
 
 ## Prueba sin instalar en la cuenta
 

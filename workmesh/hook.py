@@ -15,7 +15,7 @@ from pathlib import Path
 from . import cli_command
 from .adapters import normalize, render
 from .analysis import evaluate
-from .coordination import LEASE, advise, alias_for, banner, notice_key
+from .coordination import CLIENT, LEASE, advise, alias_for, banner, notice_key
 from .git import GitError, Repo
 from .origins import capture
 from .privacy import current_stamp, digest, encode, safe_path
@@ -158,6 +158,22 @@ def _guard(db, who, deletes, files):
     return None
 
 
+def _past_author(db, who, versions, lineage):
+    """Name a session that is no longer active but recorded exactly these contents."""
+    found = {}
+    for row in db.db.execute(
+        "SELECT t.actor, t.path, t.meta, s.client, s.details FROM touches t "
+        "JOIN sessions s ON s.id = t.actor WHERE s.tree = ? AND t.mode = 'edit' AND t.actor != ? "
+        "ORDER BY t.seen DESC LIMIT 400",
+        (db.repo.tid, who),
+    ):
+        stamp = json.loads(row["meta"]).get("stamp")
+        version = digest(row["path"], stamp) if stamp else None
+        if version in versions and json.loads(row["details"]).get("lineage") != lineage:
+            found.setdefault(version, (row["client"], row["actor"]))
+    return found
+
+
 def _messages(db, who, event, own, changed, pending, deletes, latest_input=None, *, unverified=False):
     repo = db.repo
     launch = cli_command()
@@ -171,6 +187,7 @@ def _messages(db, who, event, own, changed, pending, deletes, latest_input=None,
 
     _, actors, _, _ = session_nodes(db)
     changed_notice = False
+    author = None
     fresh = [(path, version) for path, version in (changed or ()) if due("changed:" + version)]
     if fresh:
         verified = {
@@ -180,7 +197,13 @@ def _messages(db, who, event, own, changed, pending, deletes, latest_input=None,
             for path, touch in node["files"].items()
             if touch["mode"] == "edit" and touch["meta"].get("stamp")
         }
-        unknown = [p for p, version in fresh if version not in verified]
+        unverified_versions = {version for _, version in fresh} - verified
+        past = (
+            _past_author(db, who, unverified_versions, json.loads(own["details"]).get("lineage"))
+            if unverified_versions
+            else {}
+        )
+        unknown = [p for p, version in fresh if version in unverified_versions - past.keys()]
         for path in unknown:
             changed_notice |= due("external-path:" + path)
         if changed_notice:
@@ -190,6 +213,12 @@ def _messages(db, who, event, own, changed, pending, deletes, latest_input=None,
             )
         elif unknown:
             lines.append("source-changed: unknown local changes. Re-read and preserve them.")
+        elif past:
+            client, author = next(iter(past.values()))
+            lines.append(
+                f"source-changed: {CLIENT.get(client, 'session')} [{author}] recorded this version and "
+                "is not active now. Re-read and preserve its changes."
+            )
         else:
             lines.append(
                 "source-changed: another session observed this edit. Re-read and preserve changes."
@@ -345,6 +374,8 @@ def _messages(db, who, event, own, changed, pending, deletes, latest_input=None,
     pending[:] = [item for item in pending if item[0] < len(lines)]
     if not notice and changed_notice and any(line.startswith("source-changed") for line in lines):
         notice = "Workmesh · El archivo cambió fuera de esta operación. Confirmar el contenido antes de editar. Se desconoce el autor."
+    elif not notice and author and any(author in line for line in lines):
+        notice = f"Workmesh · {CLIENT.get(client, 'Sesión')} {author[:6]} dejó esta versión del archivo y ya no está activa. Releer y conservar sus cambios."
     return "\n".join(lines), "" if child else notice
 
 

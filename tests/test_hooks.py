@@ -162,6 +162,27 @@ class HookTest(Project):
             "source-changed", str(handle("codex", event(self.root, "codex", "a", "PreToolUse", name)))
         )
 
+    def test_a_finished_session_is_named_only_while_its_exact_version_remains(self):
+        writer = actor_id(self.db.repo, "claude", "writer")
+        put(self.root, "notes.py", "first\n")
+        handle("codex", event(self.root, "codex", "reader", path="notes.py"))
+        put(self.root, "notes.py", "second\n")
+        handle("claude", event(self.root, "claude", "writer", path="notes.py"))
+        handle("claude", event(self.root, "claude", "writer", "SessionEnd"))
+
+        for identity in ("reader", "newcomer"):
+            reply = handle("codex", event(self.root, "codex", identity, "PreToolUse", "notes.py"))
+            self.assertIn(f"Claude [{writer}] recorded this version", str(reply))
+            self.assertNotIn("unknown", str(reply))
+            if identity == "reader":
+                self.assertIn(f"Claude {writer[:6]} dejó esta versión", reply["systemMessage"])
+
+        # A later change made outside the tools cannot be attributed to that session.
+        put(self.root, "notes.py", "third\n")
+        reply = handle("codex", event(self.root, "codex", "late", "PreToolUse", "notes.py"))
+        self.assertIn("unknown authorship", str(reply))
+        self.assertNotIn(writer, str(reply))
+
     def test_detached_worktrees_without_sessions_cost_no_extra_reflog_queries(self):
         from workmesh.git import git as run
 
