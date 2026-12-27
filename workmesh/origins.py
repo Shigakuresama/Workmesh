@@ -17,7 +17,7 @@ from pathlib import Path
 
 CHANNELS = ("mobile", "web")
 # The hook has 1.75 seconds, or 2.4 on Windows, and still has to compose its notices.
-LIMIT = 1.75 if os.name == "nt" else 1.1
+LIMIT = 1.3 if os.name == "nt" else 1.1
 DISPLAY = {"web": "web", "mobile": "móvil", "unknown": "canal desconocido"}
 THREAD = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_-]{15,199}")
 
