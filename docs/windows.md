@@ -1,6 +1,6 @@
 # Windows nativo
 
-**Comprobado en un equipo.** El 27 de diciembre de 2026 la versión 1.4.0 pasó la prueba portátil en Windows 11 Pro 10.0.26300 con CPython 3.13.11 y Git 2.46, y se instaló en un perfil real limitado a un proyecto. Dos sesiones reales de Claude Code, cada una con su cuenta, se detectaron y recibieron `same-file` al editar el mismo archivo. Las herramientas MCP respondieron desde T3.
+**Comprobado en un equipo.** El 27 de diciembre de 2026 la versión 1.4.0 pasó la prueba portátil en Windows 11 Pro 10.0.26300 con CPython 3.13.11 y Git 2.46, y se instaló en un perfil real limitado a un proyecto. Dos sesiones reales de Claude Code, cada una con su cuenta, se detectaron. La segunda recibió `same-file` al editar el archivo que acababa de cambiar la primera. Otra sesión real recibió el nombre de una ya cerrada que había dejado la última versión. Las herramientas MCP respondieron desde T3.
 
 **Pendiente.** Codex reconoce los cinco eventos, pero no los ejecuta hasta que la persona los aprueba en `/hooks`. Falta observar una sesión real de Codex y otra de Antigravity. Una prueba en macOS, Linux o WSL no acredita ningún punto de esta guía.
 
