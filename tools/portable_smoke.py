@@ -150,8 +150,21 @@ def run(area, incoming=None, export=False):
     before = [p.read_bytes() for p in paths]
     account = home / "AppData/Local/Segunda cuenta"
     account.mkdir(parents=True)
-    receipt = setup("install", "--claude-profile", str(account))
+    # T3 gives Antigravity a profile of its own. On Windows it copies the MCP settings.
+    shared = home / ".gemini/config"
+    profile = home / ".t3/userdata/providers/antigravity" / ("a" * 64) / "config"
+    profile.mkdir(parents=True)
+    (shared / "mcp_config.json").write_bytes(b"")
+    if NATIVE:
+        (profile / "mcp_config.json").write_bytes(b"")
+        entries = {"entries": [{"path": str(shared / "skills")}]}
+        (profile / "skills.json").write_text(json.dumps(entries), encoding="utf-8")
+    else:
+        (profile / "mcp_config.json").symlink_to(shared / "mcp_config.json")
+    receipt = setup("install", "--claude-profile", str(account), "--linked-antigravity")
     require("hook" in (account / "settings.json").read_text(encoding="utf-8"), "Second Claude account")
+    linked = json.loads((profile / "hooks.json").read_bytes())
+    require(linked == json.loads(paths[2].read_bytes()), "Linked Antigravity profile")
     launcher = Path(receipt["launcher"])
     require(launcher.is_relative_to(home) and setup("status")["intact"], "Isolated installation")
     binary = [*PY, launcher] if NATIVE else [launcher]

@@ -292,24 +292,31 @@ def distribution():
 PROFILE_DIR = ".t3/userdata/providers/antigravity"
 
 
+def _linked(base, config):
+    """T3 links the MCP settings. On Windows it copies them and lists the shared skills folder."""
+    shared = base / ".gemini/config"
+    if os.name != "nt":
+        marker, target = config / "mcp_config.json", shared / "mcp_config.json"
+        return target.is_file() and marker.is_symlink() and marker.resolve() == target.resolve()
+    raw = readable(base, config / "skills.json")
+    entries = parse(raw).get("entries") if raw else None
+    return isinstance(entries, list) and any(
+        isinstance(e, dict) and Path(str(e.get("path"))) == shared / "skills" for e in entries
+    )
+
+
 def linked_profiles(base):
     """Only include real, linked Antigravity profiles. Never read or modify MCP settings."""
     root = base / PROFILE_DIR
-    target = base / ".gemini/config/mcp_config.json"
-    if not target.is_file() or root.resolve() != root:
+    if root.resolve() != root:
         return {}
-    profiles = {}
-    for config in root.glob("*/config"):
-        key = config.parent.name
-        marker = config / "mcp_config.json"
-        if (
-            re.fullmatch("[a-f0-9]{64}", key)
-            and config.resolve() == config
-            and marker.is_symlink()
-            and marker.resolve() == target.resolve()
-        ):
-            profiles[key] = config
-    return profiles
+    return {
+        config.parent.name: config
+        for config in root.glob("*/config")
+        if re.fullmatch("[a-f0-9]{64}", config.parent.name)
+        and config.resolve() == config
+        and _linked(base, config)
+    }
 
 
 def shared_folders(projects):
@@ -346,8 +353,6 @@ def manage(
     base = base.resolve()
     folder = base / ".local/share/workmesh"
     launcher = folder / "start.py" if os.name == "nt" else base / ".local/bin/workmesh"
-    if os.name == "nt" and linked_antigravity:
-        raise Conflict("Los perfiles enlazados de T3 para Windows requieren verificación independiente.")
     receipt = folder / "install.json"
     remove = action == "uninstall"
     readable(base, receipt)
@@ -487,7 +492,8 @@ def manage(
             skill = src["skills/workmesh/SKILL.md"]
             for kind in selected:
                 runtime[base / SKILLS[kind] / "skills/workmesh/SKILL.md"] = skill
-            for config in (*managed.values(), *accounts.values()):
+            # A linked profile on Windows already reads the shared skills folder.
+            for config in (*(managed.values() if os.name != "nt" else ()), *accounts.values()):
                 runtime[config / "skills/workmesh/SKILL.md"] = skill
             for path, data in runtime.items():
                 key = path.relative_to(base).as_posix()

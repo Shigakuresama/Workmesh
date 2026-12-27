@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import cli_command
 from .adapters import normalize, render
-from .analysis import evaluate
+from .analysis import LIVE, evaluate
 from .coordination import CLIENT, LEASE, advise, alias_for, banner, notice_key
 from .git import GitError, Repo
 from .origins import CHANNELS, ask, capture, shown
@@ -186,10 +186,10 @@ def _arrival(own, latest_input):
 
 
 def _past_author(db, who, versions, lineage):
-    """Name a session that is no longer active but recorded exactly these contents."""
-    found = {}
+    """Name the session that recorded exactly these contents, and whether it is still active."""
+    found, now = {}, int(time.time())
     for row in db.db.execute(
-        "SELECT t.actor, t.path, t.meta, s.client, s.details FROM touches t "
+        "SELECT t.actor, t.path, t.meta, s.client, s.details, s.status, s.seen FROM touches t "
         "JOIN sessions s ON s.id = t.actor WHERE s.tree = ? AND t.mode = 'edit' AND t.actor != ? "
         "ORDER BY t.seen DESC LIMIT 400",
         (db.repo.tid, who),
@@ -197,7 +197,8 @@ def _past_author(db, who, versions, lineage):
         stamp = json.loads(row["meta"]).get("stamp")
         version = digest(row["path"], stamp) if stamp else None
         if version in versions and json.loads(row["details"]).get("lineage") != lineage:
-            found.setdefault(version, (row["client"], row["actor"]))
+            live = phase(row, now, db.ttl) in LIVE
+            found.setdefault(version, (row["client"], row["actor"], live))
     return found
 
 
@@ -231,6 +232,8 @@ def _messages(db, who, event, own, changed, pending, deletes, latest_input=None,
             else {}
         )
         unknown = [p for p, version in fresh if version in unverified_versions - past.keys()]
+        # Antigravity hears about a change after its own edit, when a live author no longer matches.
+        gone = next((entry for entry in past.values() if not entry[2]), None)
         for path in unknown:
             changed_notice |= due("external-path:" + path)
         if changed_notice:
@@ -240,8 +243,8 @@ def _messages(db, who, event, own, changed, pending, deletes, latest_input=None,
             )
         elif unknown:
             lines.append("source-changed: unknown local changes. Re-read and preserve them.")
-        elif past:
-            client, author = next(iter(past.values()))
+        elif gone:
+            client, author, _ = gone
             lines.append(
                 f"source-changed: {CLIENT.get(client, 'session')} [{author}] recorded this version and "
                 "is not active now. Re-read and preserve its changes."
