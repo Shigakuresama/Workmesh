@@ -1,12 +1,15 @@
-"""Which conversations T3 keeps open. Only ids and dates are read, never a title or a message."""
+"""Which conversations T3 keeps open. A message is never read, and a name is never kept."""
 
 from __future__ import annotations
 
 import os
 import sqlite3
+import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 from .devices import _moment, _t3
+from .privacy import public_note
 from .state import lineage_id
 
 DRIVERS = {"claudeAgent": "claude", "codex": "codex", "antigravity": "antigravity"}
@@ -17,18 +20,57 @@ FROM orchestration_v2_projection_threads t
 JOIN orchestration_v2_projection_provider_threads p ON p.provider_thread_id = t.active_provider_thread_id
 WHERE closed IS NULL OR closed > ?
 """
+# A side chat or a subagent belongs to another conversation of the list.
+OPEN = """
+SELECT t.thread_id, t.title, t.updated_at, p.driver,
+ json_extract(p.payload_json, '$.nativeThreadRef.nativeId'),
+ json_extract(t.payload_json, '$.worktreePath'), j.workspace_root
+FROM orchestration_v2_projection_threads t
+JOIN orchestration_v2_projection_provider_threads p ON p.provider_thread_id = t.active_provider_thread_id
+LEFT JOIN projection_projects j ON j.project_id = t.project_id
+WHERE coalesce(t.deleted_at, t.archived_at, json_extract(t.payload_json, '$.settledAt')) IS NULL
+ AND coalesce(json_extract(t.payload_json, '$.lineage.relationshipToParent'), '') != 'subagent'
+ AND coalesce(json_extract(t.payload_json, '$.lineage.sideChat'), 0) = 0
+ORDER BY t.updated_at DESC
+"""
+
+
+def _read(query, *values):
+    if os.getenv("WORKMESH_T3_ORIGIN") == "0":
+        return []
+    try:
+        return _t3(query, *values)
+    except (OSError, ValueError, sqlite3.Error):
+        return []
 
 
 def conversations(repo, since):
     """When T3 closed each conversation after a moment, or None while it is open."""
-    if os.getenv("WORKMESH_T3_ORIGIN") == "0":
-        return {}
-    try:
-        rows = _t3(QUERY, datetime.fromtimestamp(since, timezone.utc).isoformat())
-        return {
-            lineage_id(repo, DRIVERS[driver], session): _moment(closed)
-            for driver, session, closed in rows
-            if driver in DRIVERS and isinstance(session, str)
-        }
-    except (OSError, ValueError, sqlite3.Error):
-        return {}
+    rows = _read(QUERY, datetime.fromtimestamp(since, timezone.utc).isoformat())
+    return {
+        lineage_id(repo, DRIVERS[driver], session): _moment(closed)
+        for driver, session, closed in rows
+        if driver in DRIVERS and isinstance(session, str)
+    }
+
+
+def open_threads(repo):
+    """The open conversations of this repository and its worktrees, also those without a session here."""
+    roots, found = {w["root"] for w in repo.worktrees}, []
+    for thread, title, seen, driver, session, *places in _read(OPEN):
+        if roots.isdisjoint(Path(place) for place in places if place):
+            continue
+        try:
+            title = public_note(str(title)[:60])
+        except ValueError:
+            title = "(hidden name)"
+        known = driver in DRIVERS and isinstance(session, str)
+        found.append(
+            {
+                "thread": thread,
+                "title": title,
+                "age": max(0, round(time.time() - _moment(seen))),
+                "lineage": lineage_id(repo, DRIVERS[driver], session) if known else None,
+            }
+        )
+    return found

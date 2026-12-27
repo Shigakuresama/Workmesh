@@ -13,7 +13,8 @@ from test_hooks import event
 
 from workmesh.git import Repo
 from workmesh.hook import handle
-from workmesh.service import publish
+from workmesh.report import compact, text_status
+from workmesh.service import publish, report
 from workmesh.state import Store, actor_id
 
 HOURS = 5 * 3600
@@ -24,11 +25,15 @@ class Threads(Project):
         super().setUp()
         self.base = self.home / ".t3/userdata/statev2.sqlite"
         self.base.parent.mkdir(parents=True)
-        with closing(sqlite3.connect(self.base)) as t3:
+        with closing(sqlite3.connect(self.base)) as t3, t3:
             t3.execute(
                 "CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT PRIMARY KEY, title TEXT,"
-                "active_provider_thread_id TEXT, archived_at TEXT, deleted_at TEXT, payload_json TEXT)"
+                "active_provider_thread_id TEXT, archived_at TEXT, deleted_at TEXT, payload_json TEXT,"
+                "project_id TEXT, updated_at TEXT)"
             )
+            t3.execute("CREATE TABLE projection_projects(project_id TEXT PRIMARY KEY, workspace_root TEXT)")
+            t3.execute("INSERT INTO projection_projects VALUES('here',?)", (str(self.root),))
+            t3.execute("INSERT INTO projection_projects VALUES('elsewhere',?)", (str(self.tmp / "other"),))
             t3.execute(
                 "CREATE TABLE orchestration_v2_projection_provider_threads("
                 "provider_thread_id TEXT PRIMARY KEY, driver TEXT, payload_json TEXT)"
@@ -40,11 +45,12 @@ class Threads(Project):
             ctx.start()
             self.addCleanup(ctx.stop)
 
-    def thread(self, session, driver="claudeAgent"):
+    def thread(self, session, driver="claudeAgent", title="NEVER_RECORD_TITLE", project="here", **payload):
+        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         with closing(sqlite3.connect(self.base)) as t3, t3:
             t3.execute(
-                "INSERT INTO orchestration_v2_projection_threads VALUES(?,?,?,NULL,NULL,?)",
-                ("t-" + session, "NEVER_RECORD_TITLE", "p-" + session, json.dumps({"settledAt": None})),
+                "INSERT INTO orchestration_v2_projection_threads VALUES(?,?,?,NULL,NULL,?,?,?)",
+                ("t-" + session, title, "p-" + session, json.dumps(payload), project, now),
             )
             t3.execute(
                 "INSERT INTO orchestration_v2_projection_provider_threads VALUES(?,?,?)",
@@ -117,6 +123,34 @@ class Threads(Project):
                 self.assertEqual(writer in str(reply), counts)
                 with closing(Store(Repo(root))) as db:
                     self.assertEqual(writer in {row["id"] for row in db.sessions()}, counts)
+
+    def test_a_new_session_hears_every_open_conversation_of_its_repository(self):
+        self.thread("me", title="My own task")
+        self.thread("before", title="Bought records")
+        self.thread("worktree", title="Customer page", project="elsewhere", worktreePath=str(self.tree()))
+        self.thread("secret", title="Ana ana@example.com")
+        self.thread("other", title="Another repository", project="elsewhere")
+        self.thread("done", title="Settled task")
+        self.settle("done", time.time() - 60)
+        self.thread("child", title="A review", lineage={"relationshipToParent": "subagent"})
+        self.thread("side", title="A side chat", lineage={"relationshipToParent": "fork", "sideChat": True})
+
+        reply = str(handle("claude", event(self.root, "claude", "me", "SessionStart")))
+        for name in ("Bought records", "Customer page", "(hidden name)"):
+            self.assertIn(name, reply)
+        for name in ("My own task", "ana@", "Another repository", "Settled task", "A review", "A side chat"):
+            self.assertNotIn(name, reply)
+        again = str(handle("claude", event(self.root, "claude", "me", "UserPromptSubmit")))
+        self.assertNotIn("Bought records", again)
+
+        with closing(Store(Repo(self.root))) as db:
+            data = report(db, quick=True)
+        known = {t["title"]: t["session"] for t in compact(data)["threads"]}
+        self.assertEqual(known["My own task"], actor_id(Repo(self.root), "claude", "me"))
+        self.assertIsNone(known["Bought records"])
+        self.assertIn("Bought records · 0 min · sin sesión registrada", text_status(data))
+        for file in (self.home / "state").rglob("ledger.db*"):
+            self.assertNotIn(b"Bought records", file.read_bytes())
 
     def test_without_t3_only_the_silence_and_the_close_count(self):
         for name, prepare in (

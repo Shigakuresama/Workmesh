@@ -267,6 +267,11 @@ def text_status(data):
                 )
     elif dirty:
         out.append("No hay agentes registrados. Git no identifica al autor de cada cambio local.")
+    if data["threads"]:
+        out.append("\nConversaciones abiertas en T3")
+        for t in data["threads"][:12]:
+            known = t["session"] or "sin sesión registrada"
+            out.append(f"  {t['title']} · {t['age'] // 60} min · {known}")
     if data["declarations"]:
         out.append("\nContratos y decisiones declarados")
         for item in data["declarations"][:8]:
@@ -360,6 +365,7 @@ def compact(data, limit=8):
         "as_of": data["as_of"],
         "tree_count": len(data["trees"]),
         "renew_plan": data.get("renew_plan", False),
+        "threads": data["threads"][:12],
         "session_count": len(data["sessions"]),
         "sessions": [
             {
