@@ -28,7 +28,13 @@ class SetupTest(unittest.TestCase):
         for p, b in self.initial.items():
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(b)
-        self.env = {**os.environ, "HOME": str(self.home), "WORKMESH_HOME": str(self.home / "statedir")}
+        # Windows reads USERPROFILE. Without it these tests replace the real installation.
+        self.env = {
+            **os.environ,
+            "HOME": str(self.home),
+            "USERPROFILE": str(self.home),
+            "WORKMESH_HOME": str(self.home / "statedir"),
+        }
 
     def manage(self, *args, good=True):
         p = subprocess.run(
