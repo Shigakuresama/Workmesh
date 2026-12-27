@@ -3,7 +3,7 @@ name: workmesh
 description: Coordinate coding work in a Git checkout with other sessions and worktrees. Use when sessions overlap, a person names their terminal, a shared decision needs clarification, or someone is changing an API, integrating parallel tasks or removing unfinished code.
 ---
 
-Use the local Workmesh tools when available. Otherwise run `workmesh` from the intended checkout. Paths are relative to its repository root. On Windows with a user installation, replace `workmesh` in CLI examples with `py -3.13 -IBS "$HOME/.local/share/workmesh/start.py"` in PowerShell, using the installed Python version. Keep working if coordination is unavailable. No action here grants permission to write, send external messages, change a gate, spend money or publish.
+Use the local Workmesh tools when available. Otherwise run `workmesh` from the intended checkout. Paths are relative to its repository root. On Windows with a user installation, replace `workmesh` in CLI examples with the full command that this session's Workmesh notice shows. In PowerShell put `&` before it. Keep working if coordination is unavailable. No action here grants permission to write, send external messages, change a gate, spend money or publish.
 
 ## Origin and scope
 

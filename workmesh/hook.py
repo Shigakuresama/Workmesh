@@ -558,7 +558,8 @@ def run(client):
 
     output, sent = {}, False
     if os.name == "nt":
-        timer = _windows_timer(1.75, lambda: sent)
+        # Starting Git costs more here. The client allows three seconds in total.
+        timer = _windows_timer(2.4, lambda: sent)
     else:
         signal.signal(signal.SIGALRM, timeout)
         signal.setitimer(signal.ITIMER_REAL, 1.75)

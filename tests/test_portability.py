@@ -70,6 +70,19 @@ class Portable(unittest.TestCase):
         for mask in (write, append, delete, change_acl, own, full, generic_write, generic_all):
             self.assertFalse(only_reads(read | mask), hex(mask))
 
+    def test_windows_notices_name_the_installed_interpreter(self):
+        from workmesh import windows_command
+
+        start = '" -IBS "$HOME/.local/share/workmesh/start.py"'
+        python = r"C:\Users\Ana\AppData\Roaming\uv\python\cpython 3.13\python.exe"
+        self.assertEqual(
+            windows_command(python, r"C:\Users\Ana"),
+            '"$HOME/AppData/Roaming/uv/python/cpython 3.13/python.exe' + start,
+        )
+        self.assertEqual(
+            windows_command(r"C:\Python313\python.exe", r"C:\Users\Ana"), '"C:/Python313/python.exe' + start
+        )
+
     def test_native_hook_invocations_are_constant_and_preserve_spaces(self):
         python = r"C:\Users\Jane Doe\python.exe"
         script = r"C:\Users\Jane Doe\Workmesh\run.py"
