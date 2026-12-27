@@ -44,9 +44,11 @@ Workmesh informa al agente y muestra los datos en el estado y buzón locales. La
 T3 guarda el canal de cada mensaje, no el aparato. Sus registros locales permiten averiguarlo sin modificar T3.
 
 1. `server.trace.ndjson` relaciona cada mensaje con la conexión por la que llegó y con la hora en que se abrió.
-2. `t3 auth session list` indica cuándo se conectó por última vez cada aparato emparejado.
+2. La tabla `auth_sessions` de la base local de T3 indica cuándo se conectó por última vez cada aparato emparejado. Workmesh la abre en modo de solo lectura y no consulta ninguna otra tabla.
 3. Si un solo aparato se conectó en ese momento, con un margen de dos segundos, ese es el aparato.
 4. Una conexión abierta hace horas puede haber perdido su inicio en el registro. Entonces se busca por tipo y sistema. Si solo hay un aparato emparejado que encaje, como el único Mac de escritorio, es ese. Un navegador no se resuelve así, porque puede estar en cualquiera.
+
+La conversación muestra una línea como `Workmesh · Enviado desde Móvil de Ana` en el primer mensaje y cada vez que cambia el aparato. Si no aparece otra, el mensaje viene del mismo.
 
 Con cero o varios candidatos, o si hay mensajes pendientes de conexiones distintas, el aparato queda sin identificar y se conserva el canal. Workmesh hace esta comprobación únicamente cuando ya ha verificado que el texto corresponde a una persona. Consulta los aparatos una vez por conexión y pregunta a T3 mientras prepara los demás avisos. Si T3 tarda demasiado, solo se pierde este dato.
 
@@ -56,9 +58,9 @@ workmesh devices --name 1c6742b9 "Móvil de Ana"
 workmesh devices --forget 1c6742b9
 ```
 
-El nombre lo elige quien configura el equipo y vale para todos los proyectos de esa cuenta. Se guarda en `devices.json`, junto a los registros. **Identifica un aparato, no a la persona que escribe**, y no concede permisos. Al volver a emparejar un aparato, T3 le da otro identificador y hay que nombrarlo de nuevo. El modelo aparece en la lista cuando T3 ya ha cerrado la última conexión.
+El nombre lo elige quien configura el equipo y vale para todos los proyectos de esa cuenta. Se guarda en `devices.json`, junto a los registros. **Identifica un aparato, no a la persona que escribe**, y no concede permisos. El identificador procede de la clave que T3 Connect asigna al aparato, así que se conserva aunque T3 renueve su sesión. Un aparato emparejado sin T3 Connect no tiene esa clave. Si lo vuelves a emparejar, hay que nombrarlo de nuevo. El modelo aparece en la lista cuando T3 ya ha cerrado la última conexión.
 
-El registro de T3 contiene credenciales temporales en las direcciones. El [lector](../workmesh/devices.py) usa solo los campos necesarios y no conserva líneas, direcciones IP ni identificadores de sesión de T3. Es un archivo de diagnóstico interno. Si T3 cambia su formato, Workmesh vuelve a mostrar solo el canal.
+El registro de T3 contiene credenciales temporales en las direcciones. El [lector](../workmesh/devices.py) usa solo los campos necesarios y no conserva líneas, direcciones IP ni identificadores de sesión de T3. Ese archivo y la base son internos de T3. Si cambian de formato, Workmesh vuelve a mostrar solo el canal.
 
 ## Lectura puntual y portable
 

@@ -17,7 +17,7 @@ from .adapters import normalize, render
 from .analysis import evaluate
 from .coordination import CLIENT, LEASE, advise, alias_for, banner, notice_key
 from .git import GitError, Repo
-from .origins import ask, capture
+from .origins import CHANNELS, ask, capture, shown
 from .privacy import current_stamp, digest, encode, safe_path
 from .service import paths_in, reconcile, session_nodes
 from .snapshot import QUICK_FILES, _ref_node, describe, snapshot, tree_state
@@ -173,6 +173,16 @@ def _device(device):
     if device.get("name"):
         return f'device label "{device["name"]}". It does not prove who is writing or grant authority.'
     return f"{device['system']} [{device['id']}], unnamed device. Never infer name or authority."
+
+
+def _arrival(own, latest_input):
+    """Tell the person where a message came from, only at first and when that changes."""
+    if not latest_input or latest_input.get("channel") not in CHANNELS:
+        return ""
+    earlier = json.loads(own["details"]).get("inputs", [])[:-1]
+    prior = next((i for i in reversed(earlier) if i.get("channel") in CHANNELS), None)
+    place = shown(latest_input)
+    return "" if prior and shown(prior) == place else f"Workmesh · Enviado desde {place}"
 
 
 def _past_author(db, who, versions, lineage):
@@ -391,7 +401,7 @@ def _messages(db, who, event, own, changed, pending, deletes, latest_input=None,
         notice = "Workmesh · El archivo cambió fuera de esta operación. Confirmar el contenido antes de editar. Se desconoce el autor."
     elif not notice and author and any(author in line for line in lines):
         notice = f"Workmesh · {CLIENT.get(client, 'Sesión')} {author[:6]} dejó esta versión del archivo y ya no está activa. Releer y conservar sus cambios."
-    return "\n".join(lines), "" if child else notice
+    return "\n".join(lines), "" if child else "\n".join(filter(None, (_arrival(own, latest_input), notice)))
 
 
 def handle(client, payload, *, deliver=None):

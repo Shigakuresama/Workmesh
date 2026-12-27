@@ -2,11 +2,13 @@
 
 import json
 import os
+import sqlite3
 import stat
 import subprocess
 import sys
 import time
 import unittest
+from contextlib import closing
 from datetime import datetime, timezone
 from unittest.mock import patch
 
@@ -34,20 +36,21 @@ class Devices(Project):
         self.log = self.home / ".t3/userdata/logs/server.trace.ndjson"
         self.log.parent.mkdir(parents=True)
         self.log.touch()
-        self.clients = []
+        self.base = self.home / ".t3/userdata/statev2.sqlite"
+        with closing(sqlite3.connect(self.base)) as t3:
+            t3.execute(
+                "CREATE TABLE auth_sessions(session_id TEXT PRIMARY KEY, subject TEXT, client_ip_address TEXT,"
+                "client_device_type TEXT, client_os TEXT, issued_at TEXT, expires_at TEXT,"
+                "last_connected_at TEXT, revoked_at TEXT, proof_key_thumbprint TEXT)"
+            )
         for ctx in (
             patch("workmesh.hook.schedule"),
             patch("workmesh.devices.Path.home", return_value=self.home),
             patch("workmesh.devices.WAIT", 0),
-            patch("workmesh.devices.run_t3", side_effect=self.command),
             patch.dict(os.environ, {"T3CODE_THREAD_ID": THREAD}),
         ):
             ctx.start()
             self.addCleanup(ctx.stop)
-
-    def command(self, *args, **_):
-        self.assertEqual(args, ("auth", "session", "list", "--json"))
-        return self.clients
 
     def span(self, name, trace, ident, at, attributes=None, links=()):
         row = {
@@ -62,16 +65,28 @@ class Devices(Project):
         with self.log.open("a", encoding="utf-8") as out:
             out.write(json.dumps(row) + "\n")
 
-    def client(self, ident, at, kind="mobile", system="Android", address="10.9.8.7"):
-        moment = at and datetime.fromtimestamp(at, timezone.utc).isoformat().replace("+00:00", "Z")
-        self.clients.append(
-            {
-                "sessionId": ident,
-                "client": {"label": "T3 Connect", "deviceType": kind, "os": system, "ipAddress": address},
-                "lastConnectedAt": moment,
-            }
-        )
-        return devices.client_id(ident)
+    def client(self, ident, at, kind="mobile", system="Android", key=None, subject="one-time-token", **row):
+        def moment(value):
+            return value and datetime.fromtimestamp(value, timezone.utc).isoformat().replace("+00:00", "Z")
+
+        data = {
+            "session_id": ident,
+            "subject": subject,
+            "client_ip_address": "10.9.8.7",
+            "client_device_type": kind,
+            "client_os": system,
+            "issued_at": moment(self.now - 9999),
+            "expires_at": moment(self.now + 9999),
+            "last_connected_at": moment(at),
+            "revoked_at": moment(row.get("revoked")),
+            "proof_key_thumbprint": key,
+        }
+        with closing(sqlite3.connect(self.base)) as t3, t3:
+            t3.execute(
+                f"INSERT INTO auth_sessions({','.join(data)}) VALUES({','.join('?' * len(data))})",
+                [*data.values()],
+            )
+        return devices.device_id(ident, subject, key)
 
     def connect(self, trace, ago):
         self.span(OPENED, trace, trace + "-auth", self.now - ago)
@@ -125,7 +140,8 @@ class Devices(Project):
             self.assertIn("T3 mobile · input channel only", self.prompt())
             self.assertIsNone(self.device())
         with self.subTest("two waiting messages from different connections, then a clear one"):
-            self.clients.clear()
+            with closing(sqlite3.connect(self.base)) as t3, t3:
+                t3.execute("DELETE FROM auth_sessions")
             ident = self.client("three", self.connect("bb", 200) + 0.2)
             self.send("aa", 4)
             self.send("bb", 3)
@@ -151,8 +167,8 @@ class Devices(Project):
         mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/152 Electron/44"
         self.client("phone", self.now - 7000)
         remote = self.client("remote", None, "desktop", "macOS")
-        # The desktop app of this machine reports no system. Its address is local.
-        self.client("local", self.now - 9000, "desktop", None, address="127.0.0.1")
+        # The desktop app of this machine reports no system.
+        self.client("local", self.now - 9000, "desktop", None, subject="desktop-bootstrap")
         for host, found in (("Windows", remote), ("macOS", None)):
             with self.subTest(host), patch("workmesh.devices.HOST", host):
                 devices.connections_file().unlink(missing_ok=True)
@@ -166,7 +182,7 @@ class Devices(Project):
 
     def test_tickets_addresses_and_session_ids_never_leave_the_reader(self):
         start = self.connect("aa", 300)
-        self.client("raw-session-id", start + 0.3)
+        self.client("raw-session-id", start + 0.3, key="raw-device-key")
         self.span(
             "http.server GET",
             "aa",
@@ -184,12 +200,43 @@ class Devices(Project):
         self.assertIn("SM-1", text)
         ledger = "".join(str(tuple(r)) for r in self.db.db.execute("SELECT * FROM cache"))
         ledger += "".join(str(tuple(r)) for r in self.db.db.execute("SELECT * FROM sessions"))
-        for secret in (TICKET, "10.9.8.7", "raw-session-id", "NEVER_RECORD_PROMPT"):
+        for secret in (TICKET, "10.9.8.7", "raw-session-id", "raw-device-key", "NEVER_RECORD_PROMPT"):
             self.assertNotIn(secret, text + ledger)
 
-    def test_the_command_runs_once_per_connection(self):
+    def test_the_person_sees_the_device_once_and_again_when_it_changes(self):
+        def visible(trace, ago):
+            self.send(trace, ago, agent="CFNetwork/3 Darwin/27" if trace == "bb" else "okhttp/5.4.0")
+            with patch("workmesh.origins.latest", return_value=reply("mobile")):
+                answer = handle("claude", dict(event(self.root, "claude", "a", "UserPromptSubmit")))
+            return answer.get("systemMessage", "")
+
+        phone = self.client("phone", self.connect("aa", 400) + 0.3)
+        tablet = self.client("tablet", self.connect("bb", 300) + 0.3, "tablet", "iOS")
+        devices.rename(phone, "Sergio's Samsung")
+        self.assertEqual(visible("aa", 9), "Workmesh · Enviado desde Sergio's Samsung")
+        self.assertEqual(visible("aa", 8), "")
+        self.assertEqual(visible("bb", 7), f"Workmesh · Enviado desde tableta iOS sin nombre ({tablet})")
+        self.assertEqual(visible("aa", 6), "Workmesh · Enviado desde Sergio's Samsung")
+        self.client("spare", self.now - 8000)
+        self.assertEqual(visible("zz", 5), "Workmesh · Enviado desde móvil, aparato sin identificar")
+
+    def test_a_name_survives_the_sessions_that_t3_issues_again(self):
+        start = self.connect("aa", 300)
+        first = self.client("session-1", start + 0.3, key="phone-key", revoked=self.now - 100)
+        devices.rename(first, "Sergio's Samsung")
+        # The open connection still belongs to the revoked session of the same phone.
+        self.assertEqual(self.client("session-2", None, key="phone-key"), first)
+        self.client("other", self.now - 5000, key="other-key")
+        self.send("aa")
+        self.prompt()
+        self.assertEqual(self.device()["name"], "Sergio's Samsung")
+        desktop = [self.client(f"start-{n}", None, "desktop", None, subject="desktop-bootstrap") for n in (1, 2)]
+        self.assertEqual(len(set(desktop)), 1)
+        self.assertEqual(sorted(d["id"] for d in devices.known() if d.get("name")), [first])
+
+    def test_the_sessions_are_read_once_per_connection(self):
         self.client("phone", self.connect("aa", 300) + 0.3)
-        with patch("workmesh.devices.run_t3", side_effect=self.command) as run:
+        with patch("workmesh.devices._sessions", side_effect=devices._sessions) as run:
             for ago in (3, 2, 1):
                 self.send("aa", ago)
                 self.prompt()
@@ -199,8 +246,11 @@ class Devices(Project):
     def test_a_missing_or_failing_source_keeps_the_plain_channel(self):
         self.connect("aa", 300)
         self.send("aa")
-        with patch("workmesh.devices.run_t3", return_value=None):
-            self.assertIn("T3 mobile · input channel only", self.prompt())
+        self.base.unlink()
+        self.assertIn("T3 mobile · input channel only", self.prompt())
+        self.base.write_bytes(b"not a database, and longer than one hundred bytes " * 4)
+        self.send("aa", 0.5)
+        self.assertIn("T3 mobile · input channel only", self.prompt())
         self.log.unlink()
         self.assertIn("T3 mobile · input channel only", self.prompt())
 

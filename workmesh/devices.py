@@ -1,8 +1,9 @@
 """Which paired T3 client sent the latest message of a thread. Never which person.
 
 T3 stores only the channel of a message. Its local diagnostics link each message to a
-connection, and its command line dates the last connection of every paired client. The same
-file holds connection tickets, so only the fields named here are read and no line is kept.
+connection, and one table of its local database dates the last connection of every paired
+client. The diagnostics hold connection tickets, so only the fields named here are read and no
+line is kept. No other table is read, and nothing is ever written.
 """
 
 from __future__ import annotations
@@ -10,10 +11,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
 import stat
 import sys
 import tempfile
 import time
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qsl
@@ -21,6 +24,9 @@ from urllib.parse import parse_qsl
 from .privacy import digest, public_note
 
 TRACE = ".t3/userdata/logs/server.trace.ndjson"
+BASE = ".t3/userdata/statev2.sqlite"
+# The subject of the desktop app that runs T3 on this computer.
+LOCAL = "desktop-bootstrap"
 SENT = "ws.rpc.orchestration.dispatchCommand"
 OPENED = "EnvironmentAuth.authenticateWebSocket"
 RECENT = 600
@@ -28,7 +34,6 @@ RECENT = 600
 GAP = 2
 # T3 writes its diagnostics in batches of up to one second.
 WAIT = 0.5
-LIMIT = 1.5
 HOST = {"darwin": "macOS", "win32": "Windows"}.get(sys.platform, "Linux")
 KINDS = {"mobile": ("mobile", "tablet"), "desktop": ("desktop",)}
 SYSTEMS = (
@@ -44,14 +49,11 @@ SYSTEMS = (
 NAME = re.compile(r"[^\W_][\w .'-]{0,23}")
 
 
-def run_t3(*args, timeout):
-    from .origins import t3_json
-
-    return t3_json(*args, timeout=timeout)
-
-
-def client_id(session):
-    return digest("t3-client", session)[:8]
+def device_id(session, subject, key):
+    """T3 issues sessions again. The key of a device stays, and so does this computer."""
+    if key:
+        return digest("t3-device", key)[:8]
+    return digest("t3-device", "local" if subject == LOCAL else "session:" + session)[:8]
 
 
 def _logs():
@@ -128,49 +130,61 @@ def _opened(trace):
     return None
 
 
-def _clients(timeout):
-    rows = run_t3("auth", "session", "list", "--json", timeout=timeout)
-    found = []
-    for row in rows if isinstance(rows, list) else []:
-        info = row.get("client") or {}
-        kind, system = info.get("deviceType"), info.get("os")
-        if kind == "desktop" and not system and info.get("ipAddress") in ("127.0.0.1", "::1"):
-            system = HOST
+def _moment(value):
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp() if value else None
+
+
+def _sessions():
+    """Paired clients, also with a session that T3 has already replaced."""
+    base = Path.home() / BASE
+    if os.name == "nt":
+        from .windows import local
+
+        local(base)
+    with closing(sqlite3.connect(base.as_uri() + "?mode=ro", uri=True, timeout=0.2)) as db:
+        rows = db.execute(
+            "SELECT session_id, subject, proof_key_thumbprint, client_device_type, client_os, "
+            "last_connected_at, revoked_at, expires_at FROM auth_sessions "
+            "WHERE client_device_type != 'bot' ORDER BY issued_at DESC LIMIT 500"
+        ).fetchall()
+    now, found = time.time(), []
+    for session, subject, key, kind, system, seen, revoked, expires in rows:
+        system = HOST if subject == LOCAL and not system else system
         # Closed vocabularies in T3. Anything else could be free text.
-        words = [w for w in (kind, system) if re.fullmatch(r"\w{2,16}", w or "")]
-        seen = row.get("lastConnectedAt")
+        words = [w for w in (kind, system) if w != "unknown" and re.fullmatch(r"\w{2,16}", w or "")]
         found.append(
             {
-                "id": client_id(str(row.get("sessionId"))),
-                "system": " ".join(w for w in words if w != "unknown") or "unknown",
+                "id": device_id(session, subject, key),
+                "system": " ".join(words) or "unknown",
+                "seen": _moment(seen),
                 "kind": (kind, system),
-                "seen": datetime.fromisoformat(seen.replace("Z", "+00:00")).timestamp() if seen else None,
+                "active": not revoked and _moment(expires) > now,
             }
         )
     return found
 
 
-def _sender(clients, opened, surface, system):
+def _sender(sessions, opened, surface, system):
     """The client that connected at that moment or, without one, the only one of its kind."""
     kinds = KINDS.get(surface)
     able = [
-        c
-        for c in clients
-        if not kinds or (c["kind"][0] in kinds and (not system or c["kind"][1] in (system, None)))
+        s
+        for s in sessions
+        if not kinds or (s["kind"][0] in kinds and (not system or s["kind"][1] in (system, None)))
     ]
-    near = [c for c in able if opened and c["seen"] and abs(c["seen"] - opened) <= GAP]
+    near = [s for s in able if opened and s["seen"] and abs(s["seen"] - opened) <= GAP]
     # A browser can belong to any of them, so only its time counts.
-    left = near or (able if kinds else [])
-    return left[0] if len(left) == 1 else None
+    left = near or ([s for s in able if s["active"]] if kinds else [])
+    return left[0] if len({s["id"] for s in left}) == 1 else None
 
 
 def _client_of(trace, kind):
-    """Ask T3 once for each connection. Its answer holds until that connection closes."""
+    """Look once for each connection. The answer holds until that connection closes."""
     key, saved = digest(trace)[:20], _load(connections_file())
     client = saved.get(key)
     if isinstance(client, dict) and set(client) == {"id", "system"}:
         return client
-    client = _sender(_clients(LIMIT), _opened(trace), *kind)
+    client = _sender(_sessions(), _opened(trace), *kind)
     if not client:
         return None
     client = {k: client[k] for k in ("id", "system")}
@@ -252,18 +266,21 @@ def _models():
                     yield _start(row), model
 
 
-def known(timeout=5):
-    """Paired clients for a person to name, latest connection first."""
-    clients, names = _clients(timeout), _names()
-    models = list(_models())
-    for client in clients:
-        client.pop("kind")
-        near = {m for at, m in models if client["seen"] and abs(at - client["seen"]) <= GAP}
+def known():
+    """Paired devices for a person to name, latest connection first."""
+    names, models, found = _names(), list(_models()), {}
+    for row in _sessions():
+        device = found.setdefault(row["id"], {"id": row["id"], "system": row["system"], "seen": None})
+        near = {m for at, m in models if row["seen"] and abs(at - row["seen"]) <= GAP}
         if len(near) == 1:
-            client["model"] = near.pop()
-        if client["id"] in names:
-            client["name"] = names[client["id"]]
-    return sorted(clients, key=lambda c: -(c["seen"] or 0))
+            device["model"] = near.pop()
+        device["seen"] = max(filter(None, (device["seen"], row["seen"])), default=None)
+        device["active"] = device.get("active", False) or row["active"]
+    for ident, device in found.items():
+        if ident in names:
+            device["name"] = names[ident]
+    kept = [d for d in found.values() if d.pop("active") or "name" in d]
+    return sorted(kept, key=lambda d: -(d["seen"] or 0))
 
 
 def rename(ident, name):
@@ -275,7 +292,7 @@ def rename(ident, name):
         name = public_note(name, 24)
         if not NAME.fullmatch(name):
             raise ValueError("Use a short device name with letters, numbers and spaces")
-        if ident not in {c["id"] for c in _clients(5)}:
+        if ident not in {s["id"] for s in _sessions()}:
             raise ValueError("Unknown device. Run workmesh devices to see their identifiers")
         names[ident] = name
     _save(names_file(), names)

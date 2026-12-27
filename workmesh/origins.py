@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -19,6 +20,7 @@ CHANNELS = ("mobile", "web")
 # The hook has 1.75 seconds, or 2.4 on Windows, and still has to compose its notices.
 LIMIT = 1.3 if os.name == "nt" else 1.1
 DISPLAY = {"web": "web", "mobile": "móvil", "unknown": "canal desconocido"}
+KIND = {"mobile": "móvil", "tablet": "tableta", "desktop": "escritorio"}
 THREAD = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_-]{15,199}")
 
 
@@ -143,7 +145,7 @@ class Question:
     def _run(self, name, read):
         try:
             self.found[name] = read(self.thread)
-        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, sqlite3.Error):
             # T3's diagnostics are not a stable interface. Without them the origin is unknown.
             pass
 
@@ -279,10 +281,18 @@ def caption(origin):
     return f"{evidence} · {place(origin)}" + (f" · nombre declarado {who}" if who else "")
 
 
-def place(origin):
+def shown(origin):
+    """A device for a person to recognise. Without a name, its kind and identifier."""
     device = origin.get("device")
-    detail = f" · {device.get('name') or device['system'] + ' ' + device['id']}" if device else ""
-    return DISPLAY[origin["channel"]] + detail
+    if not device:
+        return DISPLAY[origin["channel"]] + ", aparato sin identificar"
+    kind, _, system = device["system"].partition(" ")
+    plain = f"{KIND.get(kind, kind)} {system}".strip()
+    return device.get("name") or f"{plain} sin nombre ({device['id']})"
+
+
+def place(origin):
+    return DISPLAY[origin["channel"]] + (f" · {shown(origin)}" if origin.get("device") else "")
 
 
 def main():
