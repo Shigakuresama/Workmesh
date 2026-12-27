@@ -285,7 +285,7 @@ def compare(a, b, graph=None, *, paths_cache=None, budget=2400, stats=None):
     hits = []
     paths_cache = {} if paths_cache is None else paths_cache
 
-    def hit(code, evidence, files=(), provider=None, declared=False):
+    def hit(code, evidence, files=(), provider=None, declared=False, observed=False):
         severity, action = POLICY[code]
         hits.append(
             {
@@ -297,7 +297,7 @@ def compare(a, b, graph=None, *, paths_cache=None, budget=2400, stats=None):
                 "b": b["id"],
                 "files": list(files),
                 "provider": provider["id"] if provider else None,
-                "confidence": "declared" if declared else "inferred",
+                "confidence": "declared" if declared else "observed" if observed else "inferred",
             }
         )
 
@@ -312,7 +312,12 @@ def compare(a, b, graph=None, *, paths_cache=None, budget=2400, stats=None):
             if {a["kind"], b["kind"]} & {"index", "branch"}:
                 continue
             code = "unattributed-change"
-        hit(code, p, [p])
+        observed = (
+            code in ("same-file", "same-path")
+            and modes == {"edit"}
+            and all(n["files"][p]["meta"].get("stamp") not in (None, "missing") for n in (a, b))
+        )
+        hit(code, p, [p], observed=observed)
     for x in a.get("claims", []):
         for y in b.get("claims", []):
             if x["name"] != y["name"]:

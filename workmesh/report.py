@@ -8,6 +8,15 @@ from . import cli_command
 from .coordination import CLIENT, TOPIC
 from .origins import DISPLAY, caption
 
+PATH_MODES = {
+    "plan": "plan",
+    "intent": "edición prevista",
+    "edit": "edición observada",
+    "delete": "borrado observado",
+    "committed": "en commit",
+    "recheck": "releer",
+}
+
 STEPS = {
     "review": "El agente comprueba la pista sin interrumpir",
     "inform": "Avisar y coordinar",
@@ -231,7 +240,13 @@ def text_status(data):
                 f" · {s['branch']} · {elapsed} · {title}" + _tag(s.get("input"))
             )
             if s["paths"]:
-                out.append("    " + ", ".join(list(s["paths"])[:4]))
+                out.append(
+                    "    "
+                    + ", ".join(
+                        f"{path} ({PATH_MODES.get(mode, mode)})"
+                        for path, mode in list(s["paths"].items())[:4]
+                    )
+                )
     elif dirty:
         out.append("No hay agentes registrados. Git no identifica al autor de cada cambio local.")
     if data["declarations"]:
@@ -307,6 +322,11 @@ def text_status(data):
 
 def compact(data, limit=8):
     """MCP response with identifiers, findings and just the paths needed to resolve them."""
+
+    def paths(items, cap):
+        selected = dict(list(items.items())[:cap])
+        return {"paths": list(selected), "path_modes": selected}
+
     return {
         **({"references": data["references"]} if "references" in data else {}),
         "project": data["project"],
@@ -325,7 +345,7 @@ def compact(data, limit=8):
                 "alias": s.get("alias"),
                 "activity": s.get("activity"),
                 "input": s.get("input"),
-                "paths": list(s["paths"])[:5],
+                **paths(s["paths"], 5),
             }
             for s in data["sessions"][:limit]
         ],
@@ -346,7 +366,7 @@ def compact(data, limit=8):
                         "committed_at",
                     )
                 },
-                "paths": list(n["files"])[:4],
+                **paths(n["files"], 4),
             }
             for n in data["work"][:limit]
         ],

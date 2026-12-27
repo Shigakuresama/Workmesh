@@ -41,6 +41,40 @@ def call(name, **args):
 
 
 class MCPTest(Project):
+    def test_status_preserves_observed_edits_plans_and_changed_sources(self):
+        from test_hooks import event
+
+        from workmesh.hook import handle
+
+        handle("codex", event(self.root, "codex", "editor", path="common.ts"))
+        plan = call("plan", title="Check consumer", paths=["common.ts"])
+        results = invoke(self.root, init() + [plan, call("status")])
+        data = results[-1]["result"]["structuredContent"]
+        for group in ("sessions", "work"):
+            modes = {r["path_modes"]["common.ts"] for r in data[group] if "common.ts" in r["paths"]}
+            self.assertEqual(modes, {"edit", "plan"})
+        cli = subprocess.check_output(
+            [sys.executable, "-IBS", str(ROOT / "run.py"), "status"], cwd=self.root
+        ).decode()
+        self.assertIn("common.ts (edición observada)", cli)
+        self.assertIn("common.ts (plan)", cli)
+        (self.root / "common.ts").write_text("changed outside both sessions")
+        result = invoke(self.root, init() + [call("status")])[-1]["result"]["structuredContent"]
+        self.assertEqual({s["path_modes"]["common.ts"] for s in result["sessions"]}, {"recheck"})
+        self.assertTrue(any(w["attribution"] == "unknown" for w in result["work"]))
+
+    def test_confirmed_overlap_does_not_certify_a_conflict_or_authorship(self):
+        from test_hooks import event
+
+        from workmesh.hook import handle
+
+        for session in ("one", "two"):
+            handle("codex", event(self.root, "codex", session, path="common.ts"))
+        view = invoke(self.root, init() + [call("status")])[-1]["result"]["structuredContent"]
+        item = next(a for a in view["alerts"] if a["code"] == "same-file")
+        self.assertEqual(item["confidence"], "observed")
+        self.assertEqual(item["next"], "inform")
+
     def test_cli_stdio_new_and_legacy_handshakes(self):
         response = invoke(
             self.root, init() + [{"id": 1, "method": "tools/list"}, {"id": 2, "method": "ping"}]

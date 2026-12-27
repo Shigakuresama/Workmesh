@@ -20,7 +20,7 @@ from .git import GitError, Repo
 from .origins import capture
 from .privacy import digest, encode, read_file
 from .service import current_stamp, paths_in, reconcile, session_nodes
-from .snapshot import QUICK_FILES, _ref_node, describe, snapshot
+from .snapshot import QUICK_FILES, _ref_node, describe, snapshot, tree_state
 from .state import DAY, FINAL, PARSER_VERSION, Store, actor_id, lineage_id, phase
 
 INPUT_LIMIT = 2 << 20
@@ -30,7 +30,7 @@ FRESH = 45
 def schedule(db):
     """One bounded refresh per burst of lifecycle events, no resident daemon."""
     repo = db.repo
-    stamp = digest(repo.base_oid, [(w["id"], w["head"], w["branch"]) for w in repo.worktrees])
+    stamp = digest(repo.base_oid, tree_state(repo.worktrees))
     key = "refresh:" + repo.tid
     with db.transaction():
         if db.cached(key, FRESH) == stamp:
@@ -223,28 +223,33 @@ def _messages(db, who, event, own, changed, pending, deletes, latest_input=None)
     cached = db.cached("quick:" + repo.tid, FRESH * 6)
     observed = []
     if cached and cached.get("parser") == PARSER_VERSION:
-        roots = {w["id"]: w["root"] for w in repo.worktrees}
-        refs = {w["id"]: (w["head"], w["branch"]) for w in repo.worktrees}
+        current = {w["id"]: w for w in repo.worktrees}
+        previous = {w["id"]: w for w in cached["trees"]}
         for n in cached["nodes"]:
             if n["kind"] == "base":
                 if n["head"] == repo.base_oid:
                     observed.append(n)
-            elif any(
-                t["id"] == n["tree"] and refs.get(t["id"]) == (t["head"], t["branch"])
-                for t in cached["trees"]
+                continue
+            tree, old = current.get(n["tree"]), previous.get(n["tree"])
+            if not tree or not old or (tree["head"], tree["branch"]) != (old["head"], old["branch"]):
+                continue
+            if n["kind"] == "local":
+                files = {
+                    p: f
+                    for p, f in n["files"].items()
+                    if db.visible(p)
+                    and f["meta"].get("stamp")
+                    and current_stamp(tree["root"], p) == f["meta"]["stamp"]
+                }
+                if files:
+                    observed.append(dict(n, files=files))
+            elif (
+                n["kind"] == "index"
+                and 0 <= time.time() - cached["at"] <= FRESH
+                and tree["index_stamp"]
+                and old.get("index_stamp") == tree["index_stamp"]
             ):
-                if n["kind"] == "local":
-                    files = {
-                        p: f
-                        for p, f in n["files"].items()
-                        if db.visible(p)
-                        and f["meta"].get("stamp")
-                        and current_stamp(roots[n["tree"]], p) == f["meta"]["stamp"]
-                    }
-                    if files:
-                        observed.append(dict(n, files=files))
-                elif time.time() - cached["at"] <= FRESH:
-                    observed.append(n)
+                observed.append(n)
     if repo.base_unavailable:
         if due("base-unavailable", 86400):
             lines.append("base-unavailable: check the local base setting via workmesh config.")

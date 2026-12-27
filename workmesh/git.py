@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import selectors
+import stat
 import subprocess
 import time
 from pathlib import Path
@@ -194,6 +195,17 @@ def valid_ref(ref):
     )
 
 
+def _index_stamp(directory):
+    """Bound a cached staged observation to this worktree's current index."""
+    try:
+        info = (directory / "index").lstat()
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    return digest(info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
 class Repo:
     def __init__(self, cwd, base=None):
         if os.name == "nt":
@@ -239,6 +251,7 @@ class Repo:
                     local(dot)
                 if root.resolve(strict=True) != root or dot.is_symlink():
                     continue
+                pointer = dot
                 if dot.is_file():
                     if dot.stat().st_size > 4096:
                         continue
@@ -254,6 +267,7 @@ class Repo:
                     continue
                 st = dot.stat()
                 row["id"] = digest(self.key, root, st.st_ino, getattr(st, "st_birthtime", 0))[:16]
+                row["index_stamp"] = _index_stamp(pointer)
                 records.append(row)
             except (OSError, UnicodeError, RuntimeError):
                 continue

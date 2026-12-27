@@ -15,6 +15,10 @@ DEEP_FILES = 56
 MAX_TREES = 16
 
 
+def tree_state(records):
+    return sorted((t["id"], t["branch"], t["head"], t["index_stamp"]) for t in records)
+
+
 def features(db, name, data, *, durable=True):
     if not data or not supported(name):
         return {}
@@ -114,20 +118,27 @@ def _read_tree(db, row, quick):
     live, staged = {}, {}
     for p in paths:
         status = dirty[p]
-        data = read_file(repo.root, p) if supported(p) else None
+        # Hooks need a bounded fingerprint for other files too. Never feed
+        # documentation, styles or unknown formats to the code index.
+        inspect = quick or p in code
+        data = read_file(repo.root, p) if inspect else None
         conflict = "U" in status or status in ("AA", "DD")
-        if supported(p) and (conflict or p not in old or (data is None and (repo.root / p).exists())):
+        if (
+            conflict
+            or (p in code and p not in old)
+            or (inspect and data is None and (repo.root / p).exists())
+        ):
             partial = True
             live[p] = ("unavailable", None, None)
         else:
             live[p] = ("delete" if "D" in status and data is None else "dirty", data, old.get(p))
         if p in double:
-            if supported(p) and (conflict or p not in old or p not in index):
+            if conflict or (p in code and (p not in old or p not in index)):
                 partial = True
                 staged[p] = ("unavailable", None, None)
             else:
                 staged[p] = ("staged", index.get(p), old.get(p))
-    public = {k: row[k] for k in ("id", "head", "branch")}
+    public = {k: row[k] for k in ("id", "head", "branch", "index_stamp")}
     public["dirty"] = {p: dirty[p] for p in paths}
     public["dirty_count"] = len([p for p in dirty if db.visible(p)])
     public["partial"] = partial
@@ -166,6 +177,10 @@ def _summarize(db, files):
                     features(db, path, original),
                 )
                 meta["stamp"] = digest(raw) if raw is not None else "missing"
+        elif mode == "dirty" and raw is not None:
+            meta["stamp"] = digest(raw)
+        elif mode == "delete":
+            meta["stamp"] = "missing"
         summary[path] = {"mode": mode, "meta": meta}
     return summary
 
@@ -240,12 +255,7 @@ def snapshot(db, *, quick=False, max_age=0, branches=0, pulls=(), peer_branches=
     """A cached hook view is labelled; CLI reads default to a fresh view."""
     repo = db.repo
     records = sorted(repo.worktrees, key=lambda t: t["id"] != repo.tid)
-    version = digest(
-        PARSER_VERSION,
-        encode(db.config),
-        repo.base_oid,
-        [(w["id"], w["head"], w["branch"]) for w in records],
-    )
+    version = digest(PARSER_VERSION, encode(db.config), repo.base_oid, tree_state(records))
     cache_key = "quick:" + repo.tid
     if quick and max_age:
         cached = db.cached(cache_key, max_age)
@@ -301,8 +311,8 @@ def snapshot(db, *, quick=False, max_age=0, branches=0, pulls=(), peer_branches=
         node.get("partial") or any(f["meta"].get("partial") for f in node["files"].values())
         for node in nodes
     )
-    shape = [(t["id"], t["branch"], t["head"]) for t in repo.records()]
-    moved = sorted(shape) != sorted((t["id"], t["branch"], t["head"]) for t in records)
+
+    moved = tree_state(repo.records()) != tree_state(records)
     result = {
         "trees": trees,
         "nodes": nodes,

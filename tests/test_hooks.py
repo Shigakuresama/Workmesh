@@ -3,10 +3,11 @@ import subprocess
 import sys
 from unittest.mock import patch
 
-from support import ROOT, Project, put
+from support import ROOT, Project, git, put
 
 from workmesh.git import Repo
 from workmesh.hook import handle
+from workmesh.snapshot import snapshot
 from workmesh.state import Store, actor_id
 
 
@@ -58,6 +59,41 @@ class HookTest(Project):
         self.assertEqual(len(self.db.sessions()), 2)
         handle("codex", event(self.root, "codex", "two", "SessionEnd"))
         self.assertIn("ended", [r["phase"] for r in self.db.sessions()])
+
+    def test_unregistered_document_edits_in_a_peer_checkout_are_verified(self):
+        other = self.tree()
+        path = "docs/effect.md"
+        put(other, path, "unpublished draft")
+        view = Store(Repo(self.root))
+        self.addCleanup(view.close)
+        snapshot(view, quick=True)
+        request = event(self.root, "codex", "reader", "PreToolUse", path)
+        notice = json.dumps(handle("codex", request))
+        self.assertIn("same-path", notice)
+        self.assertNotIn("unpublished draft", notice)
+        handle("codex", event(self.root, "codex", "reader", "SessionEnd"))
+        (other / path).unlink()
+        next_request = event(self.root, "codex", "next", "PreToolUse", path)
+        self.assertNotIn("same-path", json.dumps(handle("codex", next_request)))
+
+    def test_previously_staged_removal_is_not_reported_after_restage(self):
+        original = "app.get('/api/tax', h); res.json({price: 5})"
+        put(self.root, "api.ts", original)
+        self.commit(self.root)
+        other = self.tree()
+        put(other, "api.ts", original.replace("price", "total"))
+        git(other, "add", "--", "api.ts")
+        put(other, "api.ts", original)
+        put(self.root, "Card.ts", "const data = fetch('/api/tax'); view(data.price)")
+        view = Store(Repo(self.root))
+        self.addCleanup(view.close)
+        snapshot(view, quick=True)
+        first = handle("codex", event(self.root, "codex", "one", path="Card.ts"))
+        self.assertIn("api-field-removed", json.dumps(first))
+        handle("codex", event(self.root, "codex", "one", "SessionEnd"))
+        git(other, "add", "--", "api.ts")
+        second = handle("codex", event(self.root, "codex", "two", path="Card.ts"))
+        self.assertNotIn("api-field-removed", json.dumps(second))
 
     def test_antigravity_injects_only_on_next_invocation(self):
         peer = self.tree()

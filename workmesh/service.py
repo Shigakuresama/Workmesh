@@ -298,6 +298,12 @@ def session_nodes(db, *, verify=True):
         for touch, renewal in renewals:
             if touch["mode"] == "committed":
                 touch.update(mode=renewal["mode"], seen=renewal["at"])
+        # The public session and work summaries must agree after expiry,
+        # external edits and retirement of changes already integrated.
+        by_actor = {node["id"]: node["files"] for node in nodes}
+        for row in sessions:
+            if row["id"] in by_actor:
+                row["paths"] = {p: f["mode"] for p, f in by_actor[row["id"]].items()}
     active = {node["id"] for node in nodes}
     names = {
         claim["name"]
