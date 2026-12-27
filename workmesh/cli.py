@@ -84,6 +84,10 @@ def parser():
     commands.add_parser(
         "origins", help="Canales observados en las ocho últimas intervenciones de esta sesión"
     )
+    cmd = commands.add_parser("devices", help="Ver o nombrar los aparatos emparejados con T3")
+    choice = cmd.add_mutually_exclusive_group()
+    choice.add_argument("--name", nargs=2, metavar=("ID", "NOMBRE"), help="Poner nombre a un aparato")
+    choice.add_argument("--forget", metavar="ID", help="Quitar el nombre de un aparato")
     commands.add_parser("inbox", help="Consultar mensajes sin marcarlos como leídos")
     commands.add_parser("ack", help="Confirmar la lectura").add_argument("message_id")
     commands.add_parser("index", help="Preparar o reanudar el análisis local y mostrar la cobertura")
@@ -210,6 +214,14 @@ def run_command(db, args):
         return discuss(
             db, who, args.case, args.answer, args.concern, args.channel, args.speaker, reopen=args.reopen
         )
+    if action == "devices":
+        from . import devices
+
+        if args.name:
+            devices.rename(*args.name)
+        elif args.forget:
+            devices.rename(args.forget, None)
+        return {"devices": devices.known()}
     if action == "origins":
         current = db.own(who)
         if not current:
@@ -277,7 +289,7 @@ def cli(argv):
             print(encode(result))
         elif args.action in (None, "status"):
             print(text_status(result))
-        elif args.action in {"plan", "update", "discuss", "origins", "inbox"} and sys.stdout.isatty():
+        elif args.action in {"plan", "update", "discuss", "origins", "inbox", "devices"} and sys.stdout.isatty():
             print(text_coordination(args.action, result))
         elif args.action in {"impact", "index", "inspect"} and sys.stdout.isatty():
             print(text_analysis(args.action, result))

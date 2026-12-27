@@ -6,7 +6,7 @@ import time
 
 from . import cli_command
 from .coordination import CLIENT, TOPIC
-from .origins import DISPLAY, caption
+from .origins import caption, place
 
 PATH_MODES = {
     "plan": "plan",
@@ -139,6 +139,16 @@ def _tag(origin):
 
 def text_coordination(action, data):
     """Short terminal response. Programmatic clients keep the structured identifiers."""
+    if action == "devices":
+        out = ["Aparatos emparejados con T3 en este equipo · hora local"]
+        for row in data["devices"]:
+            seen = time.strftime("%d/%m %H:%M", time.localtime(row["seen"])) if row["seen"] else "nunca"
+            what = " · ".join(filter(None, (row.get("name"), row["system"], row.get("model"))))
+            out.append(f"  {row['id']} · {what} · última conexión {seen}")
+        if len(out) == 1:
+            return "No se pudo leer ningún aparato emparejado con T3."
+        out.append('Poner nombre: workmesh devices --name ID "Móvil de Ana". No identifica a la persona.')
+        return "\n".join(out)
     if action == "origins":
         rows = data["inputs"]
         out = [f"Entradas recientes · {data['actor']} · hora local"]
@@ -146,7 +156,7 @@ def text_coordination(action, data):
             out.append("Sin entradas identificadas. Se desconoce el dispositivo de origen.")
         for row in rows:
             stamp = time.strftime("%d/%m %H:%M:%S", time.localtime(row["at"]))
-            out.append(f"  {stamp} · {DISPLAY[row['channel']]}")
+            out.append(f"  {stamp} · {place(row)}")
         return "\n".join(out)
     if action == "inbox":
         if not data["messages"]:

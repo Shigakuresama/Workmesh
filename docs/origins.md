@@ -20,13 +20,13 @@ El tercer mensaje no hereda «Ana» ni «móvil». Si hay que decidir entre dos 
 
 ## Qué hace Workmesh automáticamente
 
-Con los hooks activos, Workmesh intenta comprobar la entrada inicial en `UserPromptSubmit` o en la primera `PreInvocation` si el cliente facilita los datos. Solo lo intenta en una conversación T3 con identificador reconocible y texto disponible. Busca el ejecutable local `~/.t3/bin/t3`, comprueba propietario y permisos, y solicita solo el último mensaje con un límite de 700 ms para el proceso y 192 KiB de salida. No busca comandos en el proyecto. No realiza esa lectura en cada edición.
+Con los hooks activos, Workmesh intenta comprobar la entrada inicial en `UserPromptSubmit` o en la primera `PreInvocation` si el cliente facilita los datos. Solo lo intenta en una conversación T3 con identificador reconocible y texto disponible. Busca el ejecutable local `~/.t3/bin/t3`, comprueba propietario y permisos, y solicita solo el último mensaje con un límite de 1,1 segundos para el proceso, 1,3 en Windows, y 192 KiB de salida. No busca comandos en el proyecto. No realiza esa lectura en cada edición.
 
 Comprueba en memoria hilo, ejecución activa, tipo de remitente y coincidencia exacta del mensaje. Si el texto ha cambiado, la consulta se demora o no se puede comprobar el origen, la entrada queda sin identificar. Una nueva entrada procesada sustituye a la anterior. Antigravity puede emitir varias invocaciones o reanudaciones sin indicar si alguien acaba de escribir. Workmesh borra la etiqueta activa ante una invocación posterior o ambigua y evita consultar T3 en cada llamada. Al cambiar entre worktrees vinculados, la entrada nueva invalida el canal activo de esa misma conversación en las demás copias. Si el host omite un evento o no permite identificar un proyecto único, el complemento no puede actualizar el registro anterior. No se guarda el texto del chat, el identificador del mensaje ni el del hilo. Para desactivar la consulta local transmite `WORKMESH_T3_ORIGIN=0` al proceso de hooks.
 
 `workmesh --actor ID origins` permite ver hasta ocho entradas recientes del registro local de esa sesión una vez observado un canal. Incluye marcas de desconocido para evitar arrastrar datos. No reconstruye un historial. `status` muestra como máximo la última entrada reciente, durante menos de diez minutos. Una edición no renueva esa vigencia. El cliente puede omitir eventos, sobre todo al responder preguntas dentro de una ejecución. Por ello una etiqueta automática indica **última entrada observada**. Antes de asociarla a una decisión importante, la skill pide verificar el mensaje concreto.
 
-Para una respuesta se compara además la entrada con la observada al formular la pregunta. Para una objeción se comprueba si hay una entrada posterior al acuerdo. Se usa una marca interna de turno para distinguir una repetición del mismo evento. Si falta una entrada nueva, el complemento no reutiliza el canal de la instrucción anterior para firmar la respuesta. Tampoco deduce un nombre del canal. En Windows la consulta automática de T3 está desactivada. La comprobación puntual siguiente puede ayudar al agente.
+Para una respuesta se compara además la entrada con la observada al formular la pregunta. Para una objeción se comprueba si hay una entrada posterior al acuerdo. Se usa una marca interna de turno para distinguir una repetición del mismo evento. Si falta una entrada nueva, el complemento no reutiliza el canal de la instrucción anterior para firmar la respuesta. Tampoco deduce un nombre del canal. La comprobación puntual siguiente puede ayudar al agente.
 
 Una única excepción permite recuperar la etiqueta de Antigravity tras una reanudación. Cuando se va a registrar una respuesta u objeción y se había visto una entrada posterior a la pregunta o al acuerdo, se puede consultar otra vez al ejecutable de T3. Deben coincidir el canal, el hilo, la ejecución activa y la categoría del remitente y quedar tiempo de vigencia. La comprobación se hace antes de escribir y no prolonga la etiqueta. El agente debe seguir verificando la intervención concreta antes de atribuir un acuerdo.
 
@@ -38,6 +38,29 @@ workmesh --actor OTRO discuss CASO --concern "El cliente requiere confirmación 
 ```
 
 Workmesh informa al agente y muestra los datos en el estado y buzón locales. La interfaz original de T3 sigue intacta. Sus mensajes anteriores conservan la presentación de T3.
+
+## Qué aparato envió el mensaje
+
+T3 guarda el canal de cada mensaje, no el aparato. Sus registros locales permiten averiguarlo sin modificar T3.
+
+1. `server.trace.ndjson` relaciona cada mensaje con la conexión por la que llegó y con la hora en que se abrió.
+2. La tabla `auth_sessions` de la base local de T3 indica cuándo se conectó por última vez cada aparato emparejado. Para el mensaje que crea una conversación, `orchestration_command_receipts` relaciona la orden con ella. Workmesh abre la base en modo de solo lectura y no consulta ninguna otra tabla ni el texto de los mensajes.
+3. Si un solo aparato se conectó en ese momento, con un margen de dos segundos, ese es el aparato.
+4. Una conexión abierta hace horas puede haber perdido su inicio en el registro. Entonces se busca por tipo y sistema. Si solo hay un aparato emparejado que encaje, como el único Mac de escritorio, es ese. Un navegador no se resuelve así, porque puede estar en cualquiera.
+
+La conversación muestra una línea como `Workmesh · Enviado desde Móvil de Ana` en el primer mensaje y cada vez que cambia el aparato. Si no aparece otra, el mensaje viene del mismo.
+
+Con cero o varios candidatos, o si hay mensajes pendientes de conexiones distintas, el aparato queda sin identificar y se conserva el canal. Workmesh hace esta comprobación únicamente cuando ya ha verificado que el texto corresponde a una persona. Consulta los aparatos una vez por conexión y pregunta a T3 mientras prepara los demás avisos. Si T3 tarda demasiado, solo se pierde este dato.
+
+```sh
+workmesh devices
+workmesh devices --name 1c6742b9 "Móvil de Ana"
+workmesh devices --forget 1c6742b9
+```
+
+El nombre lo elige quien configura el equipo y vale para todos los proyectos de esa cuenta. Se guarda en `devices.json`, junto a los registros. **Identifica un aparato, no a la persona que escribe**, y no concede permisos. El identificador procede de la clave que T3 Connect asigna al aparato, así que se conserva aunque T3 renueve su sesión. Un aparato emparejado sin T3 Connect no tiene esa clave. Si lo vuelves a emparejar, hay que nombrarlo de nuevo. El modelo aparece en la lista cuando T3 ya ha cerrado la última conexión.
+
+El registro de T3 contiene credenciales temporales en las direcciones. El [lector](../workmesh/devices.py) usa solo los campos necesarios y no conserva líneas, direcciones IP ni identificadores de sesión de T3. Ese archivo y la base son internos de T3. Si cambian de formato, Workmesh vuelve a mostrar solo el canal.
 
 ## Lectura puntual y portable
 

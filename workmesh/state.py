@@ -11,6 +11,7 @@ import stat
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 from . import __version__
 from .git import DETACHED
@@ -171,8 +172,33 @@ def connect(path, fast):
         raise
 
 
+def permitted(repo):
+    """The launcher of a limited installation names the shared Git directories it may read."""
+    scope = os.environ.get("WORKMESH_PROJECTS")
+    return scope is None or os.path.normcase(repo.common) in map(os.path.normcase, json.loads(scope))
+
+
+def in_scope(cwd):
+    """A quick look at the folders, before Git confirms the project. When in doubt, no."""
+    if os.environ.get("WORKMESH_PROJECTS") is None:
+        return True
+    try:
+        for folder in (Path(cwd), *Path(cwd).parents):
+            dot = folder / ".git"
+            if dot.is_file():
+                gitdir = (folder / dot.read_text(encoding="utf-8").removeprefix("gitdir: ").strip()).resolve()
+                dot = gitdir.parents[1] if gitdir.parent.name == "worktrees" else gitdir
+            if dot.is_dir():
+                return permitted(SimpleNamespace(common=dot.resolve()))
+    except (OSError, ValueError, IndexError):
+        pass
+    return False
+
+
 class Store:
     def __init__(self, repo, fast=False):
+        if not permitted(repo):
+            raise ValueError("Workmesh is not enabled for this project")
         self.repo = repo
         # Incidental editor drafts may be reused within a live inquiry, never as durable facts.
         self.drafts = {}

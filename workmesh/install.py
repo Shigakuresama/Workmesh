@@ -15,6 +15,7 @@ from pathlib import Path
 
 from . import __version__
 from .adapters import CLIENTS, registration
+from .git import GitError, Repo
 from .privacy import digest
 from .state import private_dir
 
@@ -79,7 +80,7 @@ def readable(base, path, *, publishing=None):
         from .windows import open_source, private
 
         if base != ROOT:
-            private(path)
+            private(path, readers=True)
         with os.fdopen(open_source(path), "rb") as stream:
             if not os.path.samestat(s, os.fstat(stream.fileno())):
                 raise Conflict("El archivo cambió durante la lectura.")
@@ -205,7 +206,7 @@ def _atomic(base, path, before, after, mode):
         if os.name == "nt":
             from .windows import private, replace
 
-            private(Path(tmp))
+            private(Path(tmp), readers=True)
             if before is not None:
                 return replace(path, tmp)
             else:
@@ -311,7 +312,30 @@ def linked_profiles(base):
     return profiles
 
 
-def manage(action, clients=None, dry=False, linked_antigravity=False):
+def shared_folders(projects):
+    """Every worktree of a project has the same common directory."""
+    try:
+        return sorted({str(Repo(Path(p)).common) for p in projects})
+    except (GitError, OSError) as exc:
+        raise Conflict("Indica con --project la carpeta de un proyecto Git.") from exc
+
+
+def claude_folder(base, folder):
+    """A separate Claude account keeps its settings and skills in its own CLAUDE_CONFIG_DIR."""
+    path = Path(folder).absolute()
+    if (
+        not path.is_dir()
+        or path.resolve() != path
+        or not path.is_relative_to(base)
+        or path in (base, base / ".claude")
+    ):
+        raise Conflict("Indica con --claude-profile la carpeta de otra cuenta de Claude de tu usuario.")
+    return path.relative_to(base).as_posix()
+
+
+def manage(
+    action, clients=None, dry=False, linked_antigravity=False, projects=None, claude_profiles=None
+):
     base = Path.home()
     if os.name == "nt":
         from .windows import elevated, local
@@ -337,10 +361,20 @@ def manage(action, clients=None, dry=False, linked_antigravity=False):
         previous = old.get("clients", {})
         if clients and (remove or action == "status"):
             raise Conflict("Usa --clients solo para instalar o ampliar la selección.")
+        if projects and action not in ("install", "update"):
+            raise Conflict("Usa --project solo para instalar o actualizar.")
+        scope = shared_folders(projects) if projects else old.get("projects", [])
         selected = list(dict.fromkeys(clients or list(previous) or CLIENTS))
         if set(selected) - set(CLIENTS):
             raise Conflict("Cliente desconocido.")
         selected = sorted(set(previous) | set(selected))
+        previous_accounts = old.get("claude_profiles", {})
+        if claude_profiles and ("claude" not in selected or action not in ("install", "update")):
+            raise Conflict("Selecciona Claude al instalar o actualizar otras cuentas.")
+        named = {claude_folder(base, p) for p in claude_profiles or []}
+        accounts = {key: base / key for key in sorted({*previous_accounts, *named})}
+        if action in ("install", "update") and not all(p.is_dir() for p in accounts.values()):
+            raise Conflict("Falta la carpeta de una cuenta de Claude. Desinstala antes de continuar.")
         previous_profiles = old.get("antigravity_profiles", {})
         if linked_antigravity and ("antigravity" not in selected or action not in ("install", "update")):
             raise Conflict("Selecciona Antigravity al instalar o actualizar los perfiles enlazados.")
@@ -379,6 +413,7 @@ def manage(action, clients=None, dry=False, linked_antigravity=False):
                 base / ".claude/skills/workmesh/SKILL.md",
                 base / ".gemini/config/skills/workmesh/SKILL.md",
                 *(folder / "skills/workmesh/SKILL.md" for folder in managed.values()),
+                *(folder / "skills/workmesh/SKILL.md" for folder in accounts.values()),
             ):
                 raise Conflict("Ruta desconocida en el recibo.")
             raw = readable(base, item)
@@ -406,6 +441,15 @@ def manage(action, clients=None, dry=False, linked_antigravity=False):
             )
             if raw != after:
                 cfg.append((path, raw, after))
+        registered = {}
+        for key, account in accounts.items():
+            path = account / "settings.json"
+            raw = readable(base, path)
+            after, registered[key] = _hook_merge(
+                raw, "claude", launcher, previous_accounts.get(key), remove
+            )
+            if raw != after:
+                cfg.append((path, raw, after))
         if action == "status":
             missing = [s for s in list(owned) + list(builds) if not (base / s).is_file()]
             return {
@@ -415,6 +459,8 @@ def manage(action, clients=None, dry=False, linked_antigravity=False):
                 "linked_antigravity": len(managed),
                 "intact": not cfg and not missing and set(managed) <= set(discovered),
                 "missing": missing,
+                "projects": scope or "all",
+                "claude_profiles": list(accounts),
                 "launcher": str(launcher),
             }
         if not remove:
@@ -426,18 +472,22 @@ def manage(action, clients=None, dry=False, linked_antigravity=False):
                 key = target.relative_to(base).as_posix()
                 plan(target, data, expected=builds.get(key))
                 builds[key] = digest(data)
+            limit = json.dumps(scope)
             if os.name == "nt":
                 command = (
                     f"import runpy\nrunpy.run_path({str(release / 'run.py')!r}, run_name='__main__')\n"
                 )
+                if scope:
+                    command = f"import os\nos.environ['WORKMESH_PROJECTS'] = {limit!r}\n" + command
             else:
                 cmd = shlex.join([sys.executable, "-IBS", str(release / "run.py")])
-                command = "#!/bin/sh\nexec " + cmd + ' "$@"\n'
+                export = f"export WORKMESH_PROJECTS={shlex.quote(limit)}\n" if scope else ""
+                command = "#!/bin/sh\n" + export + "exec " + cmd + ' "$@"\n'
             runtime = {launcher: command.encode()}
             skill = src["skills/workmesh/SKILL.md"]
             for kind in selected:
                 runtime[base / SKILLS[kind] / "skills/workmesh/SKILL.md"] = skill
-            for config in managed.values():
+            for config in (*managed.values(), *accounts.values()):
                 runtime[config / "skills/workmesh/SKILL.md"] = skill
             for path, data in runtime.items():
                 key = path.relative_to(base).as_posix()
@@ -458,6 +508,8 @@ def manage(action, clients=None, dry=False, linked_antigravity=False):
                     "builds": builds,
                     "clients": info,
                     "antigravity_profiles": profiles,
+                    **({"projects": scope} if scope else {}),
+                    **({"claude_profiles": registered} if registered else {}),
                 }
             )
         plan(receipt, new, expected=digest(original) if original is not None else None)
@@ -491,6 +543,18 @@ def main():
     p = argparse.ArgumentParser(description="Instalar Workmesh sin sustituir el harness del proyecto")
     p.add_argument("action", choices=["install", "update", "status", "uninstall"])
     p.add_argument("--clients", nargs="+", choices=CLIENTS)
+    p.add_argument(
+        "--project",
+        nargs="+",
+        metavar="CARPETA",
+        help="Activar Workmesh solo en estos proyectos Git y sus worktrees",
+    )
+    p.add_argument(
+        "--claude-profile",
+        nargs="+",
+        metavar="CARPETA",
+        help="Incluir otras cuentas de Claude con su propia CLAUDE_CONFIG_DIR",
+    )
     p.add_argument("--dry-run", action="store_true")
     p.add_argument(
         "--linked-antigravity",
@@ -501,7 +565,14 @@ def main():
     try:
         print(
             json.dumps(
-                manage(args.action, args.clients, args.dry_run, args.linked_antigravity),
+                manage(
+                    args.action,
+                    args.clients,
+                    args.dry_run,
+                    args.linked_antigravity,
+                    args.project,
+                    args.claude_profile,
+                ),
                 ensure_ascii=False,
                 indent=2,
             )

@@ -24,6 +24,18 @@ python3 -IBS setup.py update --clients antigravity --linked-antigravity
 python3 -IBS setup.py status
 ```
 
+La opción `--project` limita Workmesh a los proyectos Git que indiques y a todos sus worktrees. En cualquier otro repositorio de la cuenta los hooks no responden, no se crea ningún registro y la CLI y el servidor MCP rechazan la consulta. Una actualización conserva el límite. Si vuelves a usar `--project`, la lista nueva sustituye a la anterior. Para quitarlo, desinstala y vuelve a instalar. `status` muestra los proyectos permitidos en `projects`.
+
+```sh
+python3 -IBS setup.py install --project ~/Documents/mi-proyecto
+```
+
+La opción `--claude-profile` añade otras cuentas de Claude que usan su propia `CLAUDE_CONFIG_DIR`. En T3 es el campo **Config folder** de cada cuenta. Sin esa opción, las sesiones de esas cuentas trabajan sin avisos y las demás no las ven. Indica la carpeta de cada cuenta. Una actualización las conserva.
+
+```sh
+python3 -IBS setup.py update --claude-profile ~/.claude_personal
+```
+
 La opción `--linked-antigravity` incluye únicamente perfiles locales en `~/.t3/userdata/providers/antigravity/<id>/config` con un enlace verificable a la configuración MCP global de Antigravity. Registra hooks y skill, sin leer los valores del servidor ni cambiar ese enlace. Guarda los perfiles elegidos para futuras actualizaciones y su retirada. Los perfiles autónomos, otros usuarios o directorios personalizados requieren su propia instalación. Un nombre de perfil comercial no identifica necesariamente la carpeta de configuración activa.
 
 ## Activar y comprobar
@@ -64,6 +76,10 @@ Genera las carpetas con `python3 -IBS tools/pack.py` o extrae el ZIP del cliente
 El ZIP de Codex tiene la carpeta del catálogo y `plugins/codex`. Pasa a `marketplace add` la carpeta extraída que contiene ambas. El ZIP de los otros clientes tiene el manifiesto en su raíz. Las versiones nativas usan `python3` del PATH del host. Para retirar el paquete usa `codex plugin remove workmesh@workmesh-local` seguido de `codex plugin marketplace remove workmesh-local`, omite `--plugin-dir` en Claude o ejecuta `agy plugin uninstall workmesh` según corresponda.
 
 ## Actualizar desde una versión anterior
+
+La versión 1.5 reconoce el [aparato que envió cada mensaje de T3](origins.md#qué-aparato-envió-el-mensaje) y consulta el canal también en Windows.
+
+La versión 1.4 añade `--project` y `--claude-profile`, y admite en Windows los perfiles que Codex comparte en modo lectura con su entorno aislado. Una instalación sin esa opción sigue activa en todos los repositorios de la cuenta.
 
 En 1.3.1 cada worktree vuelve a comprobar sus propias pruebas opcionales. Los resultados anteriores caducan para la reutilización sin borrar el registro de sesiones. Se conserva la misma interfaz MCP de 1.3.
 

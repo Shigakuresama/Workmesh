@@ -77,6 +77,61 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(self.initial, {p: p.read_bytes() for p in self.initial})
         self.manage("uninstall")
 
+    def test_project_scope_ignores_every_other_repository(self):
+        work, other = self.home / "trabajo", self.home / "ajeno"
+        tree = self.home / "trabajo-arbol"
+        state = self.home / "statedir"
+
+        def git(folder, *args):
+            identity = ("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid")
+            subprocess.run(["git", *identity, *args], cwd=folder, env=self.env, check=True, capture_output=True)
+
+        for repo in (work, other):
+            repo.mkdir()
+            git(repo, "init", "-q", "-b", "main")
+            git(repo, "commit", "-q", "--allow-empty", "-m", "base")
+        git(work, "worktree", "add", "-q", "-b", "arbol", str(tree))
+
+        def start(folder):
+            event = {"session_id": "s", "cwd": str(folder), "hook_event_name": "SessionStart"}
+            p = subprocess.run(
+                [self.bin, "hook", "claude"],
+                input=json.dumps(event),
+                cwd=folder,
+                env=self.env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            return json.loads(p.stdout)
+
+        def status(folder):
+            return subprocess.run(
+                [self.bin, "status"], cwd=folder, env=self.env, check=False, capture_output=True, text=True
+            )
+
+        self.manage("install", "--project", str(self.home), good=False)
+        self.assertFalse(self.bin.exists())
+        self.manage("install", "--project", str(work))
+        self.assertEqual(start(other), {})
+        self.assertNotEqual(status(other).returncode, 0)
+        self.assertFalse(state.exists())
+        self.assertIn("Workmesh", json.dumps(start(work)))
+        self.assertIn("Workmesh", json.dumps(start(tree)))
+        self.assertEqual(status(work).returncode, 0)
+        self.assertEqual(len(list(state.glob("*/ledger.db"))), 1)
+
+        # An update keeps the limit unless it names another project.
+        self.manage("update")
+        self.assertEqual(json.loads(self.manage("status").stdout)["projects"], [str(work / ".git")])
+        self.assertEqual(start(other), {})
+        self.manage("update", "--project", str(other))
+        self.assertEqual(start(work), {})
+        self.assertIn("Workmesh", json.dumps(start(other)))
+        self.manage("uninstall")
+        for path, content in self.initial.items():
+            self.assertEqual(path.read_bytes(), content)
+
     def test_removes_only_own_entries_even_after_user_edit(self):
         self.manage("install")
         d = json.loads(self.claude.read_bytes())
@@ -264,6 +319,35 @@ class SetupTest(unittest.TestCase):
         self.agy.unlink()
         self.manage("uninstall")
         self.assertFalse(self.agy.exists())
+
+    def test_other_claude_accounts_get_hooks_only_when_named(self):
+        used, fresh, untouched = (self.home / ".cuentas" / name for name in ("Uno", "Nueva", "Otra"))
+        original = b'{"model":"opus","hooks":{"Stop":[{"hooks":[{"type":"command","command":"keep"}]}]}}'
+        for folder in (used, fresh, untouched):
+            folder.mkdir(parents=True)
+        for folder in (used, untouched):
+            (folder / "settings.json").write_bytes(original)
+
+        with tempfile.TemporaryDirectory() as outside:
+            for wrong in (self.home / "ausente", outside, self.claude.parent):
+                self.manage("install", "--claude-profile", str(wrong), good=False)
+        self.assertFalse(self.bin.exists())
+        self.manage("install", "--claude-profile", str(used), str(fresh))
+        for folder in (used, fresh):
+            hooks = json.loads((folder / "settings.json").read_text())["hooks"]
+            self.assertIn("hook claude", json.dumps(hooks["SessionStart"]))
+            self.assertTrue((folder / "skills/workmesh/SKILL.md").is_file())
+        self.assertIn("keep", (used / "settings.json").read_text())
+        self.assertEqual((untouched / "settings.json").read_bytes(), original)
+
+        self.assertEqual(json.loads(self.manage("update").stdout)["writes"], 0)
+        status = json.loads(self.manage("status").stdout)
+        self.assertTrue(status["intact"])
+        self.assertEqual(status["claude_profiles"], [".cuentas/Nueva", ".cuentas/Uno"])
+        self.manage("uninstall")
+        self.assertEqual((used / "settings.json").read_bytes(), original)
+        self.assertFalse((fresh / "settings.json").exists())
+        self.assertFalse((used / "skills/workmesh").exists())
 
     def test_opt_in_linked_antigravity_profile_is_scoped_and_reversible(self):
         link = self.home / ".gemini/config/mcp_config.json"

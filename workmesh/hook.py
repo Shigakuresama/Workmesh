@@ -15,13 +15,22 @@ from pathlib import Path
 from . import cli_command
 from .adapters import normalize, render
 from .analysis import evaluate
-from .coordination import LEASE, advise, alias_for, banner, notice_key
+from .coordination import CLIENT, LEASE, advise, alias_for, banner, notice_key
 from .git import GitError, Repo
-from .origins import capture
+from .origins import CHANNELS, ask, capture, shown
 from .privacy import current_stamp, digest, encode, safe_path
 from .service import paths_in, reconcile, session_nodes
 from .snapshot import QUICK_FILES, _ref_node, describe, snapshot, tree_state
-from .state import DAY, FINAL, PARSER_VERSION, Store, actor_id, lineage_id, phase
+from .state import (
+    DAY,
+    FINAL,
+    PARSER_VERSION,
+    Store,
+    actor_id,
+    in_scope,
+    lineage_id,
+    phase,
+)
 
 INPUT_LIMIT = 2 << 20
 FRESH = 45
@@ -158,6 +167,40 @@ def _guard(db, who, deletes, files):
     return None
 
 
+def _device(device):
+    if not device:
+        return "input channel only. Never infer name or authority."
+    if device.get("name"):
+        return f'device label "{device["name"]}". It does not prove who is writing or grant authority.'
+    return f"{device['system']} [{device['id']}], unnamed device. Never infer name or authority."
+
+
+def _arrival(own, latest_input):
+    """Tell the person where a message came from, only at first and when that changes."""
+    if not latest_input or latest_input.get("channel") not in CHANNELS:
+        return ""
+    earlier = json.loads(own["details"]).get("inputs", [])[:-1]
+    prior = next((i for i in reversed(earlier) if i.get("channel") in CHANNELS), None)
+    place = shown(latest_input)
+    return "" if prior and shown(prior) == place else f"Workmesh · Enviado desde {place}"
+
+
+def _past_author(db, who, versions, lineage):
+    """Name a session that is no longer active but recorded exactly these contents."""
+    found = {}
+    for row in db.db.execute(
+        "SELECT t.actor, t.path, t.meta, s.client, s.details FROM touches t "
+        "JOIN sessions s ON s.id = t.actor WHERE s.tree = ? AND t.mode = 'edit' AND t.actor != ? "
+        "ORDER BY t.seen DESC LIMIT 400",
+        (db.repo.tid, who),
+    ):
+        stamp = json.loads(row["meta"]).get("stamp")
+        version = digest(row["path"], stamp) if stamp else None
+        if version in versions and json.loads(row["details"]).get("lineage") != lineage:
+            found.setdefault(version, (row["client"], row["actor"]))
+    return found
+
+
 def _messages(db, who, event, own, changed, pending, deletes, latest_input=None, *, unverified=False):
     repo = db.repo
     launch = cli_command()
@@ -171,6 +214,7 @@ def _messages(db, who, event, own, changed, pending, deletes, latest_input=None,
 
     _, actors, _, _ = session_nodes(db)
     changed_notice = False
+    author = None
     fresh = [(path, version) for path, version in (changed or ()) if due("changed:" + version)]
     if fresh:
         verified = {
@@ -180,7 +224,13 @@ def _messages(db, who, event, own, changed, pending, deletes, latest_input=None,
             for path, touch in node["files"].items()
             if touch["mode"] == "edit" and touch["meta"].get("stamp")
         }
-        unknown = [p for p, version in fresh if version not in verified]
+        unverified_versions = {version for _, version in fresh} - verified
+        past = (
+            _past_author(db, who, unverified_versions, json.loads(own["details"]).get("lineage"))
+            if unverified_versions
+            else {}
+        )
+        unknown = [p for p, version in fresh if version in unverified_versions - past.keys()]
         for path in unknown:
             changed_notice |= due("external-path:" + path)
         if changed_notice:
@@ -190,6 +240,12 @@ def _messages(db, who, event, own, changed, pending, deletes, latest_input=None,
             )
         elif unknown:
             lines.append("source-changed: unknown local changes. Re-read and preserve them.")
+        elif past:
+            client, author = next(iter(past.values()))
+            lines.append(
+                f"source-changed: {CLIENT.get(client, 'session')} [{author}] recorded this version and "
+                "is not active now. Re-read and preserve its changes."
+            )
         else:
             lines.append(
                 "source-changed: another session observed this edit. Re-read and preserve changes."
@@ -201,9 +257,7 @@ def _messages(db, who, event, own, changed, pending, deletes, latest_input=None,
         )
     priority = len(lines)
     if latest_input and latest_input.get("channel") in ("web", "mobile"):
-        lines.append(
-            "T3 " + latest_input["channel"] + " · input channel only. Never infer name or authority."
-        )
+        lines.append("T3 " + latest_input["channel"] + " · " + _device(latest_input.get("device")))
     intro = due("intro", 6 * 3600) or event == "SessionStart"
     if intro:
         lines.append(
@@ -345,7 +399,9 @@ def _messages(db, who, event, own, changed, pending, deletes, latest_input=None,
     pending[:] = [item for item in pending if item[0] < len(lines)]
     if not notice and changed_notice and any(line.startswith("source-changed") for line in lines):
         notice = "Workmesh · El archivo cambió fuera de esta operación. Confirmar el contenido antes de editar. Se desconoce el autor."
-    return "\n".join(lines), "" if child else notice
+    elif not notice and author and any(author in line for line in lines):
+        notice = f"Workmesh · {CLIENT.get(client, 'Sesión')} {author[:6]} dejó esta versión del archivo y ya no está activa. Releer y conservar sus cambios."
+    return "\n".join(lines), "" if child else "\n".join(filter(None, (_arrival(own, latest_input), notice)))
 
 
 def handle(client, payload, *, deliver=None):
@@ -362,10 +418,18 @@ def handle(client, payload, *, deliver=None):
         "SessionEnd",
     }:
         return {}
+    subagent = payload.get("agentId" if client == "antigravity" else "agent_id")
+    child = isinstance(subagent, str) and subagent and info["session"].endswith(":" + subagent)
+    # Noninitial invocations can be continuations or autonomous wakeups.
+    # Invalidate the old label without polling T3 on every model call.
+    number = payload.get("invocationNum")
+    first = event == "UserPromptSubmit" or (
+        event == "PreInvocation" and type(number) is int and number == 0
+    )
+    question = ask(payload) if first and not child and in_scope(info["cwd"]) else None
     base = Repo(info["cwd"])
     lineage = lineage_id(base, client, info["session"])
-    subagent = payload.get("agentId" if client == "antigravity" else "agent_id")
-    if isinstance(subagent, str) and subagent and info["session"].endswith(":" + subagent):
+    if child:
         root_session = info["session"][: -len(subagent) - 1]
         info["family"] = lineage_id(base, client, root_session)
     selected = None
@@ -381,11 +445,7 @@ def handle(client, payload, *, deliver=None):
                 db.end_lineage(client, lineage)
                 return {}
             if event in ("UserPromptSubmit", "PreInvocation") and not info.get("family"):
-                # Noninitial invocations can be continuations or autonomous wakeups.
-                # Invalidate the old label without polling T3 on every model call.
-                number = payload.get("invocationNum")
-                first = event == "UserPromptSubmit" or (type(number) is int and number == 0)
-                scoped["input"] = capture(payload) if first else None
+                scoped["input"] = capture(question, db)
                 if (
                     event == "PreInvocation"
                     and type(number) is int
@@ -558,7 +618,8 @@ def run(client):
 
     output, sent = {}, False
     if os.name == "nt":
-        timer = _windows_timer(1.75, lambda: sent)
+        # Starting Git costs more here. The client allows three seconds in total.
+        timer = _windows_timer(2.4, lambda: sent)
     else:
         signal.signal(signal.SIGALRM, timeout)
         signal.setitimer(signal.ITIMER_REAL, 1.75)
