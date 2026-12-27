@@ -101,6 +101,14 @@ def text_analysis(action, data):
         out.append("Conserva las validaciones obligatorias del proyecto.")
     elif action == "inspect":
         out.append(f"Referencias de {data['path']}")
+        if data.get("uncommitted"):
+            out.append(
+                "Trabajo local sin commit. Conserva el archivo y revisa el índice y la copia de trabajo."
+            )
+        for prior in data.get("previous_sessions", ()):
+            out.append(
+                f"  Registro anterior · {prior['id']} · {PHASES.get(prior['phase'], prior['phase'])}"
+            )
         for key, title in (
             ("concurrent", "Trabajo concurrente"),
             ("references", "Código"),
@@ -269,9 +277,12 @@ def text_status(data):
         out.append("PR sin captura reciente. Actualizar desde el cliente autorizado si es relevante.")
     if data["recheck"]:
         out.append(f"\nReleer {len(data['recheck'])} archivos que cambiaron después de registrarse.")
-    out.append(
-        "\nRelaciones por revisar" if data["alerts"] else "\nSin coincidencias en la muestra analizada."
-    )
+    if data.get("renew_plan"):
+        out.append("\nSesión inactiva. Renueva el plan y vuelve a consultar antes de integrar.")
+    if data["alerts"]:
+        out.append("\nRelaciones por revisar")
+    elif not data.get("renew_plan"):
+        out.append("\nSin coincidencias en la muestra analizada.")
     names = {s["id"]: _name(s["id"], s) for s in sessions}
     for a in data["alerts"][:8]:
         step = STEPS.get(a.get("next"), "Revisar")
@@ -338,6 +349,7 @@ def compact(data, limit=8):
         "coverage": data.get("coverage"),
         "as_of": data["as_of"],
         "tree_count": len(data["trees"]),
+        "renew_plan": data.get("renew_plan", False),
         "session_count": len(data["sessions"]),
         "sessions": [
             {

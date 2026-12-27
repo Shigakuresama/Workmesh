@@ -135,9 +135,12 @@ def _slot(item, by_id):
         if code in ("shared-key", "intent-review", "overlap")
         else sorted({by_id[actor]["tree"] for actor in item["participants"]})
     )
-    return "discussion:" + digest(
-        code, item.get("subject", item["evidence"]), trees, sorted(item["files"])
-    )
+    subject = item.get("subject", item["evidence"])
+    if code == "api-field-removed":
+        # A second removed field changes the case, not the turn for this
+        # endpoint and pair of files. Different routes remain independent.
+        subject = subject.partition(" → ")[0]
+    return "discussion:" + digest(code, subject, trees, sorted(item["files"]))
 
 
 def _contract_stamp(db, item, by_id):
@@ -155,12 +158,17 @@ def _current(db, item, by_id):
     row = db.cached(_slot(item, by_id), DAY)
     if row and row.get("review_source") and time.time() >= row["expires"]:
         item["review_expired"] = True
-    if not row or row.get("asker") not in item["participants"]:
+    if not row:
+        return None
+    departed = row.get("asker") not in item["participants"]
+    if departed and not (
+        row.get("concerns") and set(row.get("turns", {})).intersection(item["participants"])
+    ):
         return None
     expired = time.time() >= row["expires"]
     if expired and "answer" not in row:
         return None
-    replaced = row["epoch"] != by_id[row["asker"]]["details"].get("epoch", 0)
+    replaced = departed or row["epoch"] != by_id[row["asker"]]["details"].get("epoch", 0)
     if replaced and not row.get("concerns"):
         return None
     if row.get("review_source") and row["asker"] != item.get("verify_with"):
@@ -358,7 +366,8 @@ def coordinate(
         prior = _current(db, item, by_id)
         # A turn observed before the question (or before the answer for objections)
         # cannot tell us where a subsequent human response came from.
-        baseline = (db.cached(key, DAY) or {}).get("turns", {})
+        saved = db.cached(key, DAY) or {}
+        baseline = saved.get("turns", {})
         newer = who in baseline and turns.get(who) and turns[who] != baseline[who]
         observed = {"input": verified} if verified else by_id[who]["details"]
         origin = source(observed if newer else {}, channel, speaker, now=now)
@@ -378,28 +387,35 @@ def coordinate(
             record = {"asker": who, "expires": now + min(LEASE, db.ttl)}
             db.cache(key, {**binding, **record})
             step = "ask"
-        elif prior and prior.get("stale"):
-            if answer is not None or concern is not None:
+        elif prior and prior.get("stale") and concern is None:
+            if answer is not None:
                 raise ValueError("The evidence changed. Recheck the earlier guidance before proceeding.")
             step, record = ("contested" if prior["had_concerns"] else "recheck"), prior
         elif concern is not None:
-            if not prior or "answer" not in prior:
+            # A save can invalidate a reply without removing an original
+            # participant's ability to object. Never rebind the stale answer.
+            if not prior or "answer" not in saved or who not in baseline:
                 raise ValueError("Check the current shared reply before raising a concern.")
-            concerns = prior.get("concerns", {})
+            if prior.get("stale") and saved.get("epochs", {}).get(who) != binding["epoch"]:
+                raise ValueError("Only a participant in the earlier reply may contest it.")
+            concerns = saved.setdefault("concerns", {})
             if who in concerns and concerns[who] != concern:
                 raise ValueError("A concern already exists. Compare current plans and sources.")
             if who not in concerns:
                 for peer in participants:
-                    if who != peer:
+                    if prior.get("stale") and saved["epochs"].get(peer) != by_id[peer]["details"].get(
+                        "epoch", 0
+                    ):
+                        continue
+                    if who != peer and peer in baseline:
                         db.enqueue(
                             who, peer, f"Workmesh #{case} · En desacuerdo · {concern}", now, origin
                         )
                 concerns[who] = concern
                 if origin:
-                    prior.setdefault("concern_origins", {})[who] = origin
-                binding["epoch"] = by_id[prior["asker"]]["details"].get("epoch", 0)
-                db.cache(key, {**binding, **prior, "turns": baseline, "concerns": concerns})
-            step, record = "contested", {**prior, "concerns": concerns}
+                    saved.setdefault("concern_origins", {})[who] = origin
+                db.cache(key, saved)
+            step, record = "contested", _current(db, item, by_id)
         elif prior and prior.get("concerns"):
             if answer is not None:
                 raise ValueError(
@@ -417,6 +433,7 @@ def coordinate(
                 if who != peer:
                     db.enqueue(who, peer, f"Workmesh #{case} · {answer}", now, origin)
             record = {"asker": who, "answer": answer, "expires": now + db.ttl}
+            binding["epochs"] = {p: by_id[p]["details"].get("epoch", 0) for p in participants}
             if origin:
                 record["answer_origin"] = origin
             db.cache(key, {**binding, **record})

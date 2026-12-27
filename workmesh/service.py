@@ -12,7 +12,7 @@ from .intent import branch_notes, references, topic_terms
 from .origins import source as input_source
 from .privacy import digest, label, public_note, read_file, safe_path
 from .snapshot import _ref_node, describe, snapshot
-from .state import KINDS, actor_id
+from .state import KINDS, actor_id, phase
 
 
 def paths_in(db, paths, *, cwd=None, strict=True):
@@ -519,6 +519,7 @@ def report(
     nodes = reconcile(actors, snap["nodes"])
     base = dict(snap["base"], advanced=False)
     own = db.own(focus) if focus else None
+    renew_plan = bool(own and phase(own, int(time.time()), db.ttl) == "idle")
     if own and db.repo.base_oid and own["base_oid"] and own["base_oid"] != db.repo.base_oid:
         base["advanced"] = True
         base["integrated"] = not base["behind"] and not base.get("unrelated") and not base["unavailable"]
@@ -614,7 +615,9 @@ def report(
         "as_of": snap["at"],
         "coverage": index["coverage"] if deep else None,
         "cached": snap["cached"],
-        "partial": snap["partial"]
+        "renew_plan": renew_plan,
+        "partial": renew_plan
+        or snap["partial"]
         or evaluation["partial"]
         or incomplete
         or len(sessions) >= 128

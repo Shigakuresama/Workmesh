@@ -103,7 +103,7 @@ Los tres avisos de revisión permiten continuar en paralelo. Solo una dependenci
 
 ## Coordinar un relevo
 
-Cada sesión mantiene título, estado, revisión y rutas declaradas u observadas. Usa `--expected N` en una actualización condicional cuando hayas tomado una decisión sobre una lectura anterior. Si la revisión cambió, vuelve a consultar. Con `--replace` se inicia otro plan en esa misma sesión y se retiran rutas y declaraciones temporales anteriores. Las decisiones confirmadas tienen vigencia propia.
+Cada sesión mantiene título, estado, revisión y rutas declaradas u observadas. Usa `--expected N` en una actualización condicional cuando hayas tomado una decisión sobre una lectura anterior. Si la revisión cambió, vuelve a consultar. Si el informe indica `renew_plan`, la sesión está inactiva. Vuelve a declarar el plan vigente y consulta el estado antes de integrar. La consulta por sí sola conserva el estado inactivo. Con `--replace` se inicia otro plan en esa misma sesión y se retiran rutas y declaraciones temporales anteriores. Las decisiones confirmadas tienen vigencia propia.
 
 ```sh
 workmesh --actor ID update --status blocked --needs ID_DEL_PROVEEDOR
@@ -126,7 +126,7 @@ workmesh inspect lib/orders.ts --symbol Order --deep
 workmesh inspect package.json --deep
 ```
 
-`inspect` informa de consumidores, documentación, actividad concurrente y posibles dependencias sin importación observada. Los usos externos quedan en `unknown`. Comprueba también carga dinámica, publicación de paquetes, clientes externos, configuración del compilador y pruebas de integración. No hay borrado automático.
+`inspect` comprueba la ruta solicitada en Git aunque quede fuera de la muestra general. Si hay trabajo sin commit, `uncommitted` indica el estado del índice y del archivo. `previous_sessions` señala sesiones anteriores que lo tocaron, sin atribuirles el contenido actual. También informa de consumidores, documentación, actividad concurrente y posibles dependencias sin importación observada. Los usos externos quedan en `unknown`. Comprueba también carga dinámica, publicación de paquetes, clientes externos, configuración del compilador y pruebas de integración. No hay borrado automático.
 
 ### Compartir solo una comprobación opcional
 

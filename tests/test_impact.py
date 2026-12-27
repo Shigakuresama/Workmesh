@@ -9,6 +9,22 @@ from workmesh.state import Store
 
 
 class ImpactTest(Project):
+    def test_inspect_preserves_an_ended_sessions_uncommitted_work(self):
+        from workmesh.snapshot import describe
+        from workmesh.state import actor_id
+
+        with closing(Store(Repo(self.root))) as db:
+            actor = actor_id(db.repo, "claude", "ending")
+            put(self.root, "common.ts", "export type Order = { id: string, price: number }")
+            db.update(actor, "claude", files=describe(db, ["common.ts"]))
+            db.update(actor, "claude", event="SessionEnd")
+            result = inspect_removal(db, "common.ts", deep=True)
+            self.assertIn("local-" + db.repo.tid, result["concurrent"])
+            self.assertEqual(result["uncommitted"], " M")
+            self.assertEqual(result["previous_sessions"], [{"id": actor, "phase": "ended"}])
+            self.assertNotIn(actor, result["concurrent"])
+            self.assertFalse(result["automatic_delete"])
+
     def test_validation_levels(self):
         for path, kind in [
             ("docs/guide.md", "docs"),

@@ -411,7 +411,25 @@ def inspect_removal(db, name, symbol=None, *, deep=False):
         elif pattern.search(raw):
             (docs if DOC.search(path) else refs).add(path)
     snap = snapshot(db, branches=6)
-    concurrent = {s["id"] for s in db.sessions() if s["phase"] in LIVE and name in db.touches(s["id"])}
+    # The selected path may fall outside the bounded snapshot. Check it
+    # directly, including changes left behind by an interrupted session.
+    try:
+        dirty = db.repo.dirty(paths=[name]).get(name)
+    except GitError:
+        dirty = None
+        partial = True
+    touched = {r[0] for r in db.db.execute("SELECT actor FROM touches WHERE path=?", (name,))}
+    sessions = [s for s in db.sessions() if s["id"] in touched]
+    concurrent = {s["id"] for s in sessions if s["phase"] in LIVE}
+    previous = []
+    if dirty:
+        concurrent.add("local-" + db.repo.tid)
+        previous = [
+            {"id": s["id"], "phase": s["phase"]}
+            for s in sessions
+            if s["tree"] == db.repo.tid and s["phase"] not in LIVE
+        ]
+    partial |= len(previous) > 8 or len(sessions) < len(touched)
     for node in snap["nodes"]:
         if node.get("tree") == db.repo.tid and node["kind"] == "local":
             continue
@@ -430,6 +448,8 @@ def inspect_removal(db, name, symbol=None, *, deep=False):
         "coverage": view["coverage"],
         "documentation": sorted(docs)[:30],
         "concurrent": sorted(concurrent),
+        "uncommitted": dirty,
+        "previous_sessions": previous[:8],
         "no_observed_import": sorted(unobserved)[:40],
         "external": "unknown",
         "partial": bool(partial or snap["partial"] or len(refs) > 80 or len(docs) > 30),

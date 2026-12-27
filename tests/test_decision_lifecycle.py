@@ -44,6 +44,108 @@ class DecisionLifecycle(Project):
         with closing(Store(Repo(self.root))) as latest:
             self.assertEqual(feedback(latest, a)[0]["next"], "recheck")
 
+    def test_original_participant_can_object_after_a_commit_without_reviving_the_answer(self):
+        a, b, case, _ = self.answered()
+        put(self.root, "other.py", "pass\n")
+        self.commit(self.root)
+        with closing(Store(Repo(self.root))) as db:
+            result = discuss(db, b, case, concern="Mobile still needs v2")
+            self.assertEqual(result["next"], "contested")
+            self.assertNotIn("answer", result)
+            self.assertIn("Mobile still needs v2", db.inbox(a)[0]["body"])
+            self.assertEqual(feedback(db, a)[0]["next"], "contested")
+            with self.assertRaises(ValueError):
+                discuss(db, a, case, reopen=True)
+
+    def test_answer_can_be_contested_after_an_edit_but_not_by_a_new_participant(self):
+        a, b = [publish(self.db, "codex", name, paths=["common.ts"])["id"] for name in ("one", "two")]
+        case = feedback(self.db, a)[0]["case"]
+        discuss(self.db, a, case)
+        discuss(self.db, a, case, "Retire the old field")
+        put(self.root, "common.ts", "export const price = 1")
+        newcomer = publish(self.db, "claude", "new", paths=["common.ts"])["id"]
+        current = feedback(self.db, b)[0]["case"]
+        self.assertNotEqual(case, current)
+        with self.assertRaises(ValueError):
+            discuss(self.db, newcomer, current, concern="New session")
+        result = discuss(self.db, b, current, concern="Client still needs the old field")
+        self.assertEqual(result["next"], "contested")
+        self.assertNotIn("answer", result)
+        self.assertFalse(self.db.inbox(newcomer))
+        self.assertEqual(feedback(self.db, newcomer)[0]["next"], "contested")
+
+    def test_a_replaced_task_does_not_receive_a_stale_objection(self):
+        a, b, c = [
+            publish(self.db, "codex", v, propose={"ship": v})["id"] for v in ("manual", "auto", "batch")
+        ]
+        case = feedback(self.db, a)[0]["case"]
+        discuss(self.db, a, case)
+        discuss(self.db, a, case, "Only send on confirmation")
+        publish(self.db, "codex", "batch", replace=True, propose={"ship": "batch"})
+        before = self.db.inbox(c)
+        current = feedback(self.db, b)[0]["case"]
+        with self.assertRaises(ValueError):
+            discuss(self.db, c, current, concern="Not an original participant")
+        discuss(self.db, b, current, concern="Keep the existing workflow")
+        self.assertEqual(self.db.inbox(c), before)
+
+    def test_unresolved_objection_survives_departure_of_the_asker(self):
+        a, b, c = [
+            publish(self.db, "codex", v, propose={"ship": v})["id"] for v in ("manual", "auto", "batch")
+        ]
+        case = feedback(self.db, a)[0]["case"]
+        discuss(self.db, a, case)
+        discuss(self.db, a, case, "Only send on confirmation")
+        discuss(self.db, c, case, concern="Check the scheduled batch")
+        self.db.update(a, "codex", status="done")
+        current = feedback(self.db, b)[0]
+        self.assertEqual(current["next"], "contested")
+        self.assertEqual(discuss(self.db, b, current["case"])["next"], "contested")
+        with self.assertRaises(ValueError):
+            discuss(self.db, b, current["case"], "Ignore the other answer")
+        with self.assertRaises(ValueError):
+            discuss(self.db, c, current["case"], reopen=True)
+
+    def test_new_fields_for_the_same_endpoint_keep_one_pending_question(self):
+        from workmesh.snapshot import describe
+        from workmesh.state import actor_id
+
+        route = "app.get('/api/orders', h); res.json({%s})"
+        put(self.root, "api.ts", route % "id:1, price:2, qty:3")
+        put(self.root, "mobile.ts", "const data = fetch('/api/orders'); view(data.price, data.qty)")
+        self.commit(self.root)
+        with closing(Store(Repo(self.root))) as db:
+            a, b = (actor_id(db.repo, "codex", name) for name in ("api", "mobile"))
+            put(self.root, "api.ts", route % "id:1, qty:3")
+            db.update(a, "codex", files=describe(db, ["api.ts"]))
+            db.update(b, "codex", files=describe(db, ["mobile.ts"]))
+
+            def issue(who):
+                return next(h for h in feedback(db, who) if h["code"] == "api-field-removed")
+
+            case = issue(a)["case"]
+            self.assertEqual(discuss(db, a, case)["next"], "ask")
+            put(self.root, "api.ts", route % "id:1")
+            db.update(a, "codex", files=describe(db, ["api.ts"]))
+            current = issue(b)["case"]
+            self.assertNotEqual(current, case)
+            self.assertEqual(discuss(db, b, current)["next"], "pending")
+            self.assertEqual(discuss(db, a, current, "Retain both")["next"], "answered")
+
+    def test_idle_focus_cannot_report_a_clean_result_or_silently_revive(self):
+        from workmesh.report import compact, text_status
+
+        a, b, _, _ = self.answered()
+        self.db.db.execute("UPDATE sessions SET seen=seen-1860 WHERE id=?", (a,))
+        before = self.db.get(a)
+        result = report(self.db, a, quick=True)
+        self.assertTrue(result["partial"])
+        self.assertTrue(compact(result)["renew_plan"])
+        self.assertIn("Renueva el plan", text_status(result))
+        self.assertNotIn("Sin coincidencias en la muestra analizada", text_status(result))
+        self.assertEqual(self.db.get(a), before)
+        self.assertFalse(report(self.db, b, quick=True).get("renew_plan"))
+
     def test_an_expired_uncontested_answer_can_be_reopened_after_review(self):
         self.db.configure({"ttl": 60})
         a, b, case, end = self.answered()
