@@ -8,14 +8,16 @@ from __future__ import annotations
 import json
 import os
 import re
-import sqlite3
 import stat
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 CHANNELS = ("mobile", "web")
+# The hook has 1.75 seconds, or 2.4 on Windows, and still has to compose its notices.
+LIMIT = 1.75 if os.name == "nt" else 1.1
 DISPLAY = {"web": "web", "mobile": "móvil", "unknown": "canal desconocido"}
 THREAD = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_-]{15,199}")
 
@@ -119,11 +121,39 @@ def latest(thread):
     """Only the current message, from the installed local CLI."""
     if not THREAD.fullmatch(thread):
         return None
-    return t3_json("thread", "show", thread, "--messages", "1", "--json", timeout=0.9 if os.name == "nt" else 0.7)
+    return t3_json("thread", "show", thread, "--messages", "1", "--json", timeout=LIMIT)
 
 
-def capture(payload, db=None):
-    """Match a hook input in memory and discard both texts. Fail closed for provenance only."""
+class Question:
+    """T3 answers while the hook gathers its own evidence. A late answer is dropped."""
+
+    def __init__(self, thread, text):
+        from .devices import search
+
+        self.thread, self.text = thread, text
+        self.until = time.monotonic() + LIMIT
+        self.found = {}
+        self.jobs = {
+            "message": threading.Thread(target=self._run, args=("message", latest), daemon=True),
+            "device": threading.Thread(target=self._run, args=("device", search), daemon=True),
+        }
+        for job in self.jobs.values():
+            job.start()
+
+    def _run(self, name, read):
+        try:
+            self.found[name] = read(self.thread)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            # T3's diagnostics are not a stable interface. Without them the origin is unknown.
+            pass
+
+    def answer(self, name):
+        self.jobs[name].join(max(0, self.until - time.monotonic()))
+        return self.found.get(name)
+
+
+def ask(payload):
+    """Start before the slower Git checks. Nothing is asked without a thread and a text."""
     thread = os.environ.get("T3CODE_THREAD_ID", "")
     text = payload.get("prompt") or payload.get("lastUserInput")
     if (
@@ -134,22 +164,23 @@ def capture(payload, db=None):
         or len(text) > 65536
     ):
         return None
-    result = _observed(thread, text)
-    if result and db:
-        from .devices import identify
+    return Question(thread, text)
 
-        try:
-            device = identify(db, thread)
-        except (OSError, ValueError, TypeError, KeyError, AttributeError, sqlite3.Error):
-            # T3's diagnostics are not a stable interface. The channel is still verified.
-            device = None
-        if device:
-            result["device"] = device
+
+def capture(question, db):
+    """Match a hook input in memory and discard both texts. Fail closed for provenance only."""
+    result = question and _matched(question.answer("message"), question.thread, question.text)
+    if not result:
+        return None
+    from .devices import identify
+
+    device = identify(db, question.thread, question.answer("device"))
+    if device:
+        result["device"] = device
     return result
 
 
-def _observed(thread, text):
-    value = latest(thread)
+def _matched(value, thread, text):
     if not isinstance(value, dict):
         return None
     meta, rows = value.get("thread"), value.get("messages")
@@ -201,7 +232,7 @@ def recheck_input(details):
     previous = source({"input": history[-2]})
     if not previous:
         return None
-    current = _observed(thread, None)
+    current = _matched(latest(thread), thread, None)
     if (
         current
         and current["_turn"] == details["input_turn"]

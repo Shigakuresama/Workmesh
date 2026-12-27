@@ -17,11 +17,20 @@ from .adapters import normalize, render
 from .analysis import evaluate
 from .coordination import CLIENT, LEASE, advise, alias_for, banner, notice_key
 from .git import GitError, Repo
-from .origins import capture
+from .origins import ask, capture
 from .privacy import current_stamp, digest, encode, safe_path
 from .service import paths_in, reconcile, session_nodes
 from .snapshot import QUICK_FILES, _ref_node, describe, snapshot, tree_state
-from .state import DAY, FINAL, PARSER_VERSION, Store, actor_id, lineage_id, phase
+from .state import (
+    DAY,
+    FINAL,
+    PARSER_VERSION,
+    Store,
+    actor_id,
+    in_scope,
+    lineage_id,
+    phase,
+)
 
 INPUT_LIMIT = 2 << 20
 FRESH = 45
@@ -399,10 +408,18 @@ def handle(client, payload, *, deliver=None):
         "SessionEnd",
     }:
         return {}
+    subagent = payload.get("agentId" if client == "antigravity" else "agent_id")
+    child = isinstance(subagent, str) and subagent and info["session"].endswith(":" + subagent)
+    # Noninitial invocations can be continuations or autonomous wakeups.
+    # Invalidate the old label without polling T3 on every model call.
+    number = payload.get("invocationNum")
+    first = event == "UserPromptSubmit" or (
+        event == "PreInvocation" and type(number) is int and number == 0
+    )
+    question = ask(payload) if first and not child and in_scope(info["cwd"]) else None
     base = Repo(info["cwd"])
     lineage = lineage_id(base, client, info["session"])
-    subagent = payload.get("agentId" if client == "antigravity" else "agent_id")
-    if isinstance(subagent, str) and subagent and info["session"].endswith(":" + subagent):
+    if child:
         root_session = info["session"][: -len(subagent) - 1]
         info["family"] = lineage_id(base, client, root_session)
     selected = None
@@ -418,11 +435,7 @@ def handle(client, payload, *, deliver=None):
                 db.end_lineage(client, lineage)
                 return {}
             if event in ("UserPromptSubmit", "PreInvocation") and not info.get("family"):
-                # Noninitial invocations can be continuations or autonomous wakeups.
-                # Invalidate the old label without polling T3 on every model call.
-                number = payload.get("invocationNum")
-                first = event == "UserPromptSubmit" or (type(number) is int and number == 0)
-                scoped["input"] = capture(payload, db) if first else None
+                scoped["input"] = capture(question, db)
                 if (
                     event == "PreInvocation"
                     and type(number) is int

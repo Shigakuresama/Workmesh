@@ -20,7 +20,7 @@ El tercer mensaje no hereda «Ana» ni «móvil». Si hay que decidir entre dos 
 
 ## Qué hace Workmesh automáticamente
 
-Con los hooks activos, Workmesh intenta comprobar la entrada inicial en `UserPromptSubmit` o en la primera `PreInvocation` si el cliente facilita los datos. Solo lo intenta en una conversación T3 con identificador reconocible y texto disponible. Busca el ejecutable local `~/.t3/bin/t3`, comprueba propietario y permisos, y solicita solo el último mensaje con un límite de 700 ms para el proceso y 192 KiB de salida. No busca comandos en el proyecto. No realiza esa lectura en cada edición.
+Con los hooks activos, Workmesh intenta comprobar la entrada inicial en `UserPromptSubmit` o en la primera `PreInvocation` si el cliente facilita los datos. Solo lo intenta en una conversación T3 con identificador reconocible y texto disponible. Busca el ejecutable local `~/.t3/bin/t3`, comprueba propietario y permisos, y solicita solo el último mensaje con un límite de 1,1 segundos para el proceso, 1,75 en Windows, y 192 KiB de salida. No busca comandos en el proyecto. No realiza esa lectura en cada edición.
 
 Comprueba en memoria hilo, ejecución activa, tipo de remitente y coincidencia exacta del mensaje. Si el texto ha cambiado, la consulta se demora o no se puede comprobar el origen, la entrada queda sin identificar. Una nueva entrada procesada sustituye a la anterior. Antigravity puede emitir varias invocaciones o reanudaciones sin indicar si alguien acaba de escribir. Workmesh borra la etiqueta activa ante una invocación posterior o ambigua y evita consultar T3 en cada llamada. Al cambiar entre worktrees vinculados, la entrada nueva invalida el canal activo de esa misma conversación en las demás copias. Si el host omite un evento o no permite identificar un proyecto único, el complemento no puede actualizar el registro anterior. No se guarda el texto del chat, el identificador del mensaje ni el del hilo. Para desactivar la consulta local transmite `WORKMESH_T3_ORIGIN=0` al proceso de hooks.
 
@@ -47,7 +47,7 @@ T3 guarda el canal de cada mensaje, no el aparato. Sus registros locales permite
 2. `t3 auth session list` indica cuándo se conectó por última vez cada aparato emparejado.
 3. Si un solo aparato se conectó en ese momento, con un margen de dos segundos, ese es el aparato.
 
-Con cero o varios candidatos, o si hay mensajes pendientes de conexiones distintas, el aparato queda sin identificar y se conserva el canal. Workmesh hace esta comprobación únicamente cuando ya ha verificado que el texto corresponde a una persona. Consulta los aparatos una vez por conexión.
+Con cero o varios candidatos, o si hay mensajes pendientes de conexiones distintas, el aparato queda sin identificar y se conserva el canal. Workmesh hace esta comprobación únicamente cuando ya ha verificado que el texto corresponde a una persona. Consulta los aparatos una vez por conexión y pregunta a T3 mientras prepara los demás avisos. Si T3 tarda demasiado, solo se pierde este dato.
 
 ```sh
 workmesh devices

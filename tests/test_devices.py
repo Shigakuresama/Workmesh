@@ -186,6 +186,32 @@ class Devices(Project):
         self.log.unlink()
         self.assertIn("T3 mobile · input channel only", self.prompt())
 
+    def test_a_slow_t3_never_costs_the_other_notices(self):
+        def slow(*_):
+            time.sleep(1.5)
+            return reply("mobile")
+
+        begun = time.monotonic()
+        with patch("workmesh.origins.LIMIT", 0.2), patch("workmesh.origins.latest", side_effect=slow):
+            text = str(handle("claude", event(self.root, "claude", "a", "UserPromptSubmit")))
+        self.assertLess(time.monotonic() - begun, 1.4)
+        self.assertIn("Workmesh " + actor_id(self.db.repo, "claude", "a"), text)
+        self.assertNotIn("T3 mobile", text)
+        self.assertIsNone(self.device())
+
+    def test_a_limited_installation_asks_nothing_about_other_projects(self):
+        here = json.dumps([str(self.root / ".git")])
+        prompt = event(self.root, "claude", "a", "UserPromptSubmit")
+        with patch("workmesh.origins.latest", return_value=reply("mobile")) as read:
+            with patch.dict(os.environ, {"WORKMESH_PROJECTS": json.dumps(["/elsewhere/.git"])}):
+                with self.assertRaises(ValueError):
+                    handle("claude", prompt)
+                self.assertEqual(read.call_count, 0)
+            with patch.dict(os.environ, {"WORKMESH_PROJECTS": here}):
+                self.assertIn("T3 mobile", str(handle("claude", prompt)))
+                tree = self.tree("linked")
+                self.assertIn("T3 mobile", str(handle("claude", dict(prompt, cwd=str(tree)))))
+
     def test_names_are_short_plain_private_and_removable(self):
         ident = self.client("phone", self.now)
         for wrong in ("", "x" * 25, "two\nlines", "a]b", 'a"b', "ana@example.com"):

@@ -27,6 +27,7 @@ RECENT = 600
 GAP = 2
 # T3 writes its diagnostics in batches of up to one second.
 WAIT = 0.5
+LIMIT = 1.5
 NAME = re.compile(r"[^\W_][\w .'-]{0,23}")
 
 
@@ -134,51 +135,81 @@ def _connected_at(clients, moment):
     return near[0] if len(near) == 1 else None
 
 
-def identify(db, thread, timeout=0.9):
-    """The client of the one connection that can have sent this message, or None."""
-    now, key = time.time(), "t3-sent:" + digest(thread)[:20]
-    after = max(db.cached(key) or 0, now - RECENT)
+def _client_of(trace):
+    """Ask T3 once for each connection. Its answer holds until that connection closes."""
+    key, saved = digest(trace)[:20], _load(connections_file())
+    client = saved.get(key)
+    if isinstance(client, dict) and set(client) == {"id", "system"}:
+        return client
+    opened = _opened(trace)
+    client = opened and _connected_at(_clients(LIMIT), opened)
+    if not client:
+        return None
+    client = {k: client[k] for k in ("id", "system")}
+    _save(connections_file(), dict([*saved.items()][-40:], **{key: client}))
+    return client
+
+
+def search(thread):
+    """The latest connection that sent something to a thread. It runs beside the hook."""
     until = time.monotonic() + (WAIT if _logs() else 0)
-    while not (sent := _sent(thread, after, now)) and time.monotonic() < until:
+    while not (sent := _sent(thread, time.time() - RECENT, time.time())) and time.monotonic() < until:
         time.sleep(0.1)
+    return {"trace": sent[-1][1], "client": _client_of(sent[-1][1])} if sent else None
+
+
+def identify(db, thread, found):
+    """The client of the one connection that can have sent this message, or None."""
+    if not found or not found["client"]:
+        return None
+    now, key = time.time(), "t3-sent:" + digest(thread)[:20]
+    sent = _sent(thread, max(db.cached(key) or 0, now - RECENT), now)
     if not sent:
         return None
     traces = {trace for _, trace in sent}
     with db.transaction():
         # Messages wait in order. With several connections, start again after all of them.
         db.cache(key, sent[0][0] if len(traces) == 1 else sent[-1][0])
-    if len(traces) != 1:
+    if traces != {found["trace"]}:
         return None
-    trace = traces.pop()
-    known = "t3-connection:" + digest(trace)[:20]
-    client = db.cached(known)
-    if not client:
-        opened = _opened(trace)
-        client = opened and _connected_at(_clients(timeout), opened)
-        if not client:
-            return None
-        client = {k: client[k] for k in ("id", "system")}
-        with db.transaction():
-            db.cache(known, client)
-    name = _names().get(client["id"])
-    return dict(client, name=name) if name else client
+    name = _names().get(found["client"]["id"])
+    return dict(found["client"], name=name) if name else found["client"]
+
+
+def _state(name):
+    from .state import home
+
+    return home() / name
+
+
+def connections_file():
+    return _state("connections.json")
 
 
 def names_file():
-    from .state import home
+    return _state("devices.json")
 
-    return home() / "devices.json"
+
+def _load(file):
+    try:
+        data = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save(file, data):
+    from .state import private_dir
+
+    fd, temporary = tempfile.mkstemp(dir=private_dir(file.parent), prefix=".devices-")
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        json.dump(data, out, ensure_ascii=False, indent=2)
+    os.replace(temporary, file)
 
 
 def _names():
-    try:
-        data = json.loads(names_file().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
     return {
-        k: v
-        for k, v in (data.items() if isinstance(data, dict) else ())
-        if isinstance(v, str) and NAME.fullmatch(v)
+        k: v for k, v in _load(names_file()).items() if isinstance(v, str) and NAME.fullmatch(v)
     }
 
 
@@ -208,8 +239,6 @@ def known(timeout=5):
 
 def rename(ident, name):
     """Save a label for one paired client, or remove it."""
-    from .state import private_dir
-
     names = _names()
     if name is None:
         names.pop(ident, None)
@@ -220,8 +249,4 @@ def rename(ident, name):
         if ident not in {c["id"] for c in _clients(5)}:
             raise ValueError("Unknown device. Run workmesh devices to see their identifiers")
         names[ident] = name
-    file = names_file()
-    fd, temporary = tempfile.mkstemp(dir=private_dir(file.parent), prefix=".devices-")
-    with os.fdopen(fd, "w", encoding="utf-8") as out:
-        json.dump(names, out, ensure_ascii=False, indent=2)
-    os.replace(temporary, file)
+    _save(names_file(), names)
