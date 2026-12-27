@@ -141,9 +141,17 @@ def run(area, incoming=None, export=False):
     ]
     for p in paths:
         p.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if NATIVE:
+            # The Codex sandbox grants its own group this inherited access to a real profile.
+            icacls = Path(system_cmd()).with_name("icacls.exe")
+            readable = "*S-1-5-32-545:(OI)(CI)(RX)"
+            execute(area, [icacls, p.parent, "/grant", readable], step="shared read access")
         p.write_bytes(b"{ }\n")
     before = [p.read_bytes() for p in paths]
-    receipt = setup("install")
+    account = home / "AppData/Local/Segunda cuenta"
+    account.mkdir(parents=True)
+    receipt = setup("install", "--claude-profile", str(account))
+    require("hook" in (account / "settings.json").read_text(encoding="utf-8"), "Second Claude account")
     launcher = Path(receipt["launcher"])
     require(launcher.is_relative_to(home) and setup("status")["intact"], "Isolated installation")
     binary = [*PY, launcher] if NATIVE else [launcher]
@@ -356,6 +364,18 @@ def run(area, incoming=None, export=False):
             pass
         else:
             raise ProbeError("Public access was not rejected")
+        private(negative, readers=True)
+        execute(
+            area,
+            [cmd.with_name("icacls.exe"), negative, "/grant", "*S-1-1-0:(W)"],
+            step="shared write negative control",
+        )
+        try:
+            private(negative, readers=True)
+        except PermissionError:
+            pass
+        else:
+            raise ProbeError("Public write access was not rejected")
         execute(root, [cmd, "/d", "/c", "mklink", "/J", "demo_link", r"..\outside"])
         require(read_file(root, "demo_link/sample.txt") is None, "Junction refusal")
         (root / "demo_link").rmdir()
@@ -364,7 +384,9 @@ def run(area, incoming=None, export=False):
     require("Workmesh" in str(event(peer, "claude", "scope", "SessionStart")), "Scoped worktree")
     require(setup("uninstall")["state_preserved"], "State retention")
     require(
-        [p.read_bytes() for p in paths] == before and not launcher.exists(),
+        [p.read_bytes() for p in paths] == before
+        and not launcher.exists()
+        and not (account / "settings.json").exists(),
         "Prior configuration restored",
     )
     result = {
@@ -387,6 +409,7 @@ def run(area, incoming=None, export=False):
         "incoming_checked": incoming is not None,
         "config_restored": True,
         "native_acl_and_junction": NATIVE,
+        "shared_read_profile": NATIVE,
     }
     if export:
         result["packet"] = packet

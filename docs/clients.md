@@ -30,6 +30,12 @@ La opción `--project` limita Workmesh a los proyectos Git que indiques y a todo
 python3 -IBS setup.py install --project ~/Documents/mi-proyecto
 ```
 
+La opción `--claude-profile` añade otras cuentas de Claude que usan su propia `CLAUDE_CONFIG_DIR`. En T3 es el campo **Config folder** de cada cuenta. Sin esa opción, las sesiones de esas cuentas trabajan sin avisos y las demás no las ven. Indica la carpeta de cada cuenta. Una actualización las conserva.
+
+```sh
+python3 -IBS setup.py update --claude-profile ~/.claude_personal
+```
+
 La opción `--linked-antigravity` incluye únicamente perfiles locales en `~/.t3/userdata/providers/antigravity/<id>/config` con un enlace verificable a la configuración MCP global de Antigravity. Registra hooks y skill, sin leer los valores del servidor ni cambiar ese enlace. Guarda los perfiles elegidos para futuras actualizaciones y su retirada. Los perfiles autónomos, otros usuarios o directorios personalizados requieren su propia instalación. Un nombre de perfil comercial no identifica necesariamente la carpeta de configuración activa.
 
 ## Activar y comprobar
@@ -71,7 +77,7 @@ El ZIP de Codex tiene la carpeta del catálogo y `plugins/codex`. Pasa a `market
 
 ## Actualizar desde una versión anterior
 
-La versión 1.4 añade `--project`. Una instalación sin esa opción sigue activa en todos los repositorios de la cuenta.
+La versión 1.4 añade `--project` y `--claude-profile`, y admite en Windows los perfiles que Codex comparte en modo lectura con su entorno aislado. Una instalación sin esa opción sigue activa en todos los repositorios de la cuenta.
 
 En 1.3.1 cada worktree vuelve a comprobar sus propias pruebas opcionales. Los resultados anteriores caducan para la reutilización sin borrar el registro de sesiones. Se conserva la misma interfaz MCP de 1.3.
 

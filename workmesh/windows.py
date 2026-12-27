@@ -64,6 +64,11 @@ def acl_safe(owner, user, grants):
     )
 
 
+def only_reads(mask):
+    # GENERIC_READ, GENERIC_EXECUTE and the file rights that both of them map to.
+    return not mask & ~0xA01200A9
+
+
 P = ct.c_void_p
 D = ct.c_uint32
 W = ct.c_wchar_p
@@ -141,8 +146,12 @@ def _user():
         kernel.CloseHandle(token)
 
 
-def private(path):
-    """Validate actual ownership and DACL. Never repair another user's permissions."""
+def private(path, *, readers=False):
+    """Validate actual ownership and DACL. Never repair another user's permissions.
+
+    Client settings can be readable by others, as with the group that the Codex
+    sandbox adds to a profile. With readers, only a right to change them is refused.
+    """
     kernel, security = _libraries()
     owner, acl, desc = P(), P(), P()
     rc = security.GetNamedSecurityInfoW(
@@ -165,6 +174,8 @@ def private(path):
             if kind != 0 or ct.c_uint16.from_address(ace.value + 2).value < 16:
                 raise PermissionError("Unknown access control entry")
             # ACCESS_ALLOWED_ACE consists of a four-byte header, mask and inline SID.
+            if readers and only_reads(D.from_address(ace.value + 4).value):
+                continue
             grants.append(_sid(ace.value + 8))
         if not acl_safe(_sid(owner), _user(), grants):
             raise PermissionError("Expected a private Workmesh access list")

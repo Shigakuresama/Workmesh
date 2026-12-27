@@ -320,6 +320,35 @@ class SetupTest(unittest.TestCase):
         self.manage("uninstall")
         self.assertFalse(self.agy.exists())
 
+    def test_other_claude_accounts_get_hooks_only_when_named(self):
+        used, fresh, untouched = (self.home / ".cuentas" / name for name in ("Uno", "Nueva", "Otra"))
+        original = b'{"model":"opus","hooks":{"Stop":[{"hooks":[{"type":"command","command":"keep"}]}]}}'
+        for folder in (used, fresh, untouched):
+            folder.mkdir(parents=True)
+        for folder in (used, untouched):
+            (folder / "settings.json").write_bytes(original)
+
+        with tempfile.TemporaryDirectory() as outside:
+            for wrong in (self.home / "ausente", outside, self.claude.parent):
+                self.manage("install", "--claude-profile", str(wrong), good=False)
+        self.assertFalse(self.bin.exists())
+        self.manage("install", "--claude-profile", str(used), str(fresh))
+        for folder in (used, fresh):
+            hooks = json.loads((folder / "settings.json").read_text())["hooks"]
+            self.assertIn("hook claude", json.dumps(hooks["SessionStart"]))
+            self.assertTrue((folder / "skills/workmesh/SKILL.md").is_file())
+        self.assertIn("keep", (used / "settings.json").read_text())
+        self.assertEqual((untouched / "settings.json").read_bytes(), original)
+
+        self.assertEqual(json.loads(self.manage("update").stdout)["writes"], 0)
+        status = json.loads(self.manage("status").stdout)
+        self.assertTrue(status["intact"])
+        self.assertEqual(status["claude_profiles"], [".cuentas/Nueva", ".cuentas/Uno"])
+        self.manage("uninstall")
+        self.assertEqual((used / "settings.json").read_bytes(), original)
+        self.assertFalse((fresh / "settings.json").exists())
+        self.assertFalse((used / "skills/workmesh").exists())
+
     def test_opt_in_linked_antigravity_profile_is_scoped_and_reversible(self):
         link = self.home / ".gemini/config/mcp_config.json"
         link.write_text("{}")

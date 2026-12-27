@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from workmesh.git import GitError, _threaded
 from workmesh.privacy import allowed_name, unavailable
-from workmesh.windows import acl_safe, hook_commands, portable
+from workmesh.windows import acl_safe, hook_commands, only_reads, portable
 
 
 class Portable(unittest.TestCase):
@@ -60,6 +60,15 @@ class Portable(unittest.TestCase):
         for extra in ["S-1-1-0", "S-1-5-32-545", "guest", ""]:
             self.assertFalse(acl_safe(user, user, [*allowed, extra]))
         self.assertFalse(acl_safe(user, user, []))
+
+    def test_another_account_may_read_a_client_setting_but_never_change_it(self):
+        read, execute, generic_read = 0x120089, 0x1200A0, 0x80000000
+        for mask in (read, execute, read | execute, generic_read):
+            self.assertTrue(only_reads(mask), hex(mask))
+        write, append, delete, change_acl, own = 0x2, 0x4, 0x10000, 0x40000, 0x80000
+        full, generic_write, generic_all = 0x1F01FF, 0x40000000, 0x10000000
+        for mask in (write, append, delete, change_acl, own, full, generic_write, generic_all):
+            self.assertFalse(only_reads(read | mask), hex(mask))
 
     def test_native_hook_invocations_are_constant_and_preserve_spaces(self):
         python = r"C:\Users\Jane Doe\python.exe"
