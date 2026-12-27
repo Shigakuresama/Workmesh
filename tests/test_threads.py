@@ -105,6 +105,19 @@ class Threads(Project):
         with closing(Store(Repo(self.root))) as db:
             self.assertEqual(db.get(writer)["status"], "ended")
 
+    def test_an_open_conversation_counts_in_every_worktree_and_in_no_other_repository(self):
+        self.thread("quiet")
+        writer = self.plan("quiet")
+        self.age(HOURS)
+        worktree, other = self.tree(), self.tmp / "other"
+        self.init(other)
+        for root, counts in ((worktree, True), (other, False)):
+            with self.subTest(root.name):
+                reply = handle("codex", event(root, "codex", "reader", "PreToolUse", "common.ts"))
+                self.assertEqual(writer in str(reply), counts)
+                with closing(Store(Repo(root))) as db:
+                    self.assertEqual(writer in {row["id"] for row in db.sessions()}, counts)
+
     def test_without_t3_only_the_silence_and_the_close_count(self):
         for name, prepare in (
             ("terminal", lambda: None),
