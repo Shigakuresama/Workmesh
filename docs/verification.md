@@ -8,13 +8,15 @@ Se simulan escrituras concurrentes durante la instalación, la imposibilidad de 
 
 ### Resultado de la revisión de 1.3.1
 
-El 27 de diciembre de 2026 se comprobó el código de `ff0fe90` en directorios temporales. Las tres ejecuciones trataron los avisos de Python como errores. El ZIP de fuentes contenía las 118 rutas de Git y su reconstrucción produjo las mismas seis sumas SHA-256.
+El 27 de diciembre de 2026 se comprobó el código de `9c609a9` en directorios temporales. Las tres ejecuciones trataron los avisos de Python como errores. El ZIP de fuentes contenía las 118 rutas de Git y su reconstrucción produjo las mismas seis sumas SHA-256.
 
 | Entorno | Pruebas superadas | Tiempo de la suite |
 |---|---:|---:|
-| macOS arm64, Python 3.15.2, desde el ZIP | 417 | 110,206 s |
-| macOS arm64, Python 3.9.6, desde el ZIP | 417 | 121,960 s |
-| Linux, Python 3.13.18, desde Git en un contenedor sin red y sin privilegios | 417 | 77,593 s |
+| macOS arm64, Python 3.15.2, desde el ZIP | 425 | 106,969 s |
+| macOS arm64, Python 3.9.6, desde el ZIP | 425 | 124,544 s |
+| Linux, Python 3.13.18, desde Git en un contenedor sin red y sin privilegios | 425 | 61,603 s |
+
+**Última revisión de Git y de las sesiones.** Se conservó la objeción al hacer rebase en dos worktrees con HEAD separado. Al simular una consulta lenta al historial, el estado indicó cobertura parcial. Se comprobó que un árbol sin sesión sigue mostrando el trabajo sin commit. La protección opcional de borrados reconoció un cambio en un archivo ya versionado de más de 192 KiB y mantuvo el aviso sin bloquear ante una demora de Git. MCP reactivó una sesión al volver a declarar el título tras `SessionEnd`. Un cambio de título conservó el estado de bloqueo y añadir una ruta a una tarea finalizada mantuvo el estado `done`. Tanto `impact` como `inspect` rechazaron una carpeta borrada con elementos aún pendientes en Git.
 
 **Reanudación.** En la primera revisión, sustituir todos los planes resolvía una objeción, pero también la borraba al volver de una pausa. Ahora se distingue la tarea de la vigencia de la evidencia. Se verificó que la objeción sigue visible al reanudar las dos terminales, también cuando la sesión que preguntó ya terminó y otras dos retoman sus planes. Al sustituir el último plan original se libera la consulta y se conservan ambos buzones. En una prueba entre versiones, dos procesos con el mismo cliente cerraron y reabrieron sus sesiones en paralelo. Una objeción anterior a la actualización siguió vigente.
 
@@ -24,13 +26,25 @@ El 27 de diciembre de 2026 se comprobó el código de `ff0fe90` en directorios t
 
 **Continuidad y trabajo ajeno.** Las pruebas reproducen objeciones tras guardar, hacer commit o cerrar la sesión que preguntó. Una sesión nueva recibe el estado del desacuerdo sin el texto de la respuesta anterior. También se cubren preguntas sobre cambios sucesivos en una misma API, una sesión inactiva, un archivo pendiente de commit tras cerrar la sesión y ediciones grandes que solo admiten comprobación de huella. La prueba de contención completó 4.000 aperturas con ocho escritores, sin errores y con la integridad de SQLite confirmada.
 
-**Actualización.** En un perfil temporal con dos sesiones de Codex se pasó de `52a88ff` (1.3.0) a la versión revisada con una pregunta abierta y un mensaje pendiente. Se conservaron el turno, el buzón, las configuraciones de los tres clientes y ambos cambios de un mismo archivo, uno en el índice y otro sin preparar. Una segunda actualización no requería escrituras. Desinstalar restauró la configuración anterior de Claude byte por byte y reinstalar recuperó la objeción registrada.
+**Actualización.** En un perfil temporal con dos sesiones de Codex se pasó de `52a88ff` (1.3.0) a `ff0fe90` con una pregunta abierta y un mensaje pendiente. Se conservaron el turno, el buzón, las configuraciones de los tres clientes y ambos cambios de un mismo archivo, uno en el índice y otro sin preparar. Una segunda actualización no requería escrituras. Desinstalar restauró la configuración anterior de Claude byte por byte y reinstalar recuperó la objeción registrada.
+
+En el Mac del piloto se cotejaron los 32 archivos de ejecución y las cuatro copias de la skill con el origen revisado. Los archivos de configuración conservaron sus huellas. Repetir la actualización con el mismo comando indicó cero escrituras. Al invocar otro nombre de ruta para el mismo intérprete de Homebrew, el instalador propuso actualizar el lanzador y su recibo porque conserva la ruta elegida.
 
 **Importaciones.** En el piloto `83187486f9ac`, el filtro corregido admitió 92 rutas más de 11.526 versionadas. El índice ampliado cubrió 5.953 de 5.957 fuentes elegibles. En el [mismo contraste con TypeScript 5.9.3](#reproducción), cada consulta selectiva partió de una caché vacía. En el orden de los cuatro módulos de la prueba se examinaron 390, 431, 208 y 192 fuentes. Tanto la consulta selectiva como la ampliada encontraron las 453 relaciones confirmadas por el compilador (209, 205, 12 y 27) en 620 archivos candidatos legibles. Quedó un candidato sin leer y 13 relaciones adicionales fuera del criterio literal. La cifra mide esta muestra. Los alias sin resolver y los consumidores dinámicos requieren revisión. En otro ensayo, al retirar una exportación, el compilador y Workmesh señalaron los mismos dos consumidores. Tras restaurarla quedaron cero errores.
 
-**Coste de los avisos.** Con [bench_notices.py](../tools/bench_notices.py), Python 3.15.2 y 24 rondas alternando el orden de las versiones, la mediana de un evento previo a editar una ruta nueva fue de 111,42 ms en 1.3.0 y 114,50 ms en 1.3.1. En una ruta compartida fue de 100,35 y 102,93 ms. Cada versión mostró un aviso por la coincidencia repetida y ninguno para las rutas independientes. Las diferencias son pequeñas respecto a la variación observada. Estas mediciones incluyen el arranque de Python y Git. No miden el tiempo de respuesta del modelo.
+**Coste de los avisos.** Con [bench_notices.py](../tools/bench_notices.py), Python 3.15.2 y 24 rondas alternando el orden de las versiones, la mediana de un evento previo a editar una ruta nueva fue de 117,39 ms en 1.3.0 y 117,22 ms en 1.3.1. En una ruta compartida fue de 104,88 y 102,65 ms. Cada versión mostró un aviso por la coincidencia repetida y ninguno para las rutas independientes. Las diferencias son pequeñas respecto a la variación observada. Estas mediciones incluyen el arranque de Python y Git. No miden el tiempo de respuesta del modelo.
 
-**Coste en Git.** Se compararon dos perfiles temporales de macOS con Git 2.56.1. Uno tenía Workmesh 1.3.1 instalado y un plan activo sobre el archivo, el otro estaba vacío. En cada repositorio se cambió una línea, se preparó el archivo, se hizo commit en la rama de edición y se integró en `main` con `git merge --ff-only`. Se alternó el orden entre perfiles y se descartaron dos rondas iniciales. Se midió solo el proceso de Git indicado, sin ejecución del cliente de IA. Ambos repositorios terminaron limpios con los 43 commits esperados.
+**Worktrees sin sesiones registradas.** Se midió `PreToolUse` de Codex con `apply_patch` sobre un archivo de la rama principal. En un repositorio temporal se añadieron worktrees con `git worktree add --detach` desde el mismo commit. Cada versión usó un registro privado, un proceso nuevo por evento y el mismo archivo. Tras una ejecución de calentamiento se alternó el orden de las versiones en diez rondas por tamaño. Las cifras corresponden a las medianas locales y no se extrapolan a sesiones activas en todos los árboles.
+
+| Worktrees adicionales | `517cba0` | `9c609a9` |
+|---:|---:|---:|
+| 0 | 108,65 ms | 111,47 ms |
+| 10 | 173,68 ms | 113,52 ms |
+| 80 | 639,36 ms | 125,80 ms |
+
+El coste con 80 árboles bajó un 80,3 % al consultar el historial de HEAD separado solo para el árbol local y los que tienen sesiones registradas. Las comprobaciones de cambios en disco siguen sujetas a los límites de la muestra.
+
+**Coste en Git.** En `ff0fe90` se compararon dos perfiles temporales de macOS con Git 2.56.1. Uno tenía Workmesh 1.3.1 instalado y un plan activo sobre el archivo, el otro estaba vacío. En cada repositorio se cambió una línea, se preparó el archivo, se hizo commit en la rama de edición y se integró en `main` con `git merge --ff-only`. Se alternó el orden entre perfiles y se descartaron dos rondas iniciales. Se midió solo el proceso de Git indicado, sin ejecución del cliente de IA. Ambos repositorios terminaron limpios con los 43 commits esperados.
 
 | Operación, 40 muestras por perfil | Mediana sin / con | Percentil 95 sin / con |
 |---|---:|---:|
