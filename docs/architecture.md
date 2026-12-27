@@ -67,7 +67,7 @@ El registro reside fuera del repositorio en `~/.local/state/workmesh/<id>/ledger
 
 | Dato | Vigencia y limpieza |
 |---|---|
-| Actividad y rutas | 30 minutos por defecto. Se calcula la edad de cada ruta de forma independiente. Una sesión inactiva puede retomarse. |
+| Actividad y rutas | En T3, mientras la conversación siga abierta. [Cómo lo sabe](origins.md#qué-conversaciones-siguen-abiertas). Fuera de T3, 30 minutos por defecto. Se calcula la edad de cada ruta de forma independiente. Una sesión inactiva puede retomarse. |
 | Sesión | Limpieza tras 14 días desde la última señal. Un cambio de rama o la desaparición del checkout invalida la atribución activa. |
 | Declaración | Hasta 30 días en disco. Requiere conservar la sesión y el contexto y que coincida la huella del archivo o el commit asociado. |
 | Decisión confirmada | Puede servir de referencia tras el cierre normal de su autor si su fuente continúa vigente. Si se abandona o sustituye una tarea, se retiran sus decisiones al reutilizar o limpiar la sesión. Se conservan las decisiones heredadas de tareas anteriores mientras su fuente siga vigente. La decisión duradera debe vivir en el repositorio. |

@@ -39,12 +39,25 @@ workmesh --actor OTRO discuss CASO --concern "El cliente requiere confirmación 
 
 Workmesh informa al agente y muestra los datos en el estado y buzón locales. La interfaz original de T3 sigue intacta. Sus mensajes anteriores conservan la presentación de T3.
 
+## Qué conversaciones siguen abiertas
+
+Una terminal callada puede seguir abierta o haberse cerrado de golpe. Fuera de T3, Workmesh solo puede medir el silencio y deja de contar una sesión a los 30 minutos. En T3 no hace falta suponerlo.
+
+| Conversación en T3 | Para Workmesh |
+|---|---|
+| Abierta, aunque lleve horas callada | Cuenta. Conserva su plan y sus ediciones, también si T3 detuvo su proceso por inactividad. |
+| Resuelta (*settled*), archivada o borrada | Deja de contar en ese momento. Vuelve a contar si continúa. |
+
+Workmesh relaciona la sesión del agente con su conversación mediante el identificador de sesión que T3 guarda en `orchestration_v2_projection_provider_threads`. En `orchestration_v2_projection_threads` lee solo las fechas de cierre, nunca el título. Si T3 no está, cambia esas tablas o se transmite `WORKMESH_T3_ORIGIN=0`, se aplica la regla de los 30 minutos.
+
+Una conversación que nadie resuelve sigue avisando de su plan. Resolverla en T3 es la forma de retirarlo.
+
 ## Qué aparato envió el mensaje
 
 T3 guarda el canal de cada mensaje, no el aparato. Sus registros locales permiten averiguarlo sin modificar T3.
 
 1. `server.trace.ndjson` relaciona cada mensaje con la conexión por la que llegó y con la hora en que se abrió.
-2. La tabla `auth_sessions` de la base local de T3 indica cuándo se conectó por última vez cada aparato emparejado. Para el mensaje que crea una conversación, `orchestration_command_receipts` relaciona la orden con ella. Workmesh abre la base en modo de solo lectura y no consulta ninguna otra tabla ni el texto de los mensajes.
+2. La tabla `auth_sessions` de la base local de T3 indica cuándo se conectó por última vez cada aparato emparejado. Para el mensaje que crea una conversación, `orchestration_command_receipts` relaciona la orden con ella. Workmesh abre la base en modo de solo lectura y no consulta el texto de los mensajes.
 3. Si un solo aparato se conectó en ese momento, con un margen de dos segundos, ese es el aparato.
 4. Una conexión abierta hace horas puede haber perdido su inicio en el registro. Entonces se busca por tipo y sistema. Si solo hay un aparato emparejado que encaje, como el único Mac de escritorio, es ese. Un navegador no se resuelve así, porque puede estar en cualquiera.
 
