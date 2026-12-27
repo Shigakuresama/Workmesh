@@ -1,9 +1,9 @@
 """Which paired T3 client sent the latest message of a thread. Never which person.
 
 T3 stores only the channel of a message. Its local diagnostics link each message to a
-connection, and one table of its local database dates the last connection of every paired
-client. The diagnostics hold connection tickets, so only the fields named here are read and no
-line is kept. No other table is read, and nothing is ever written.
+connection, and its local database dates the last connection of every paired client. The
+diagnostics hold connection tickets, so only the fields named here are read and no line is kept.
+Only the two tables named here are read, never a message, and nothing is ever written.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ BASE = ".t3/userdata/statev2.sqlite"
 # The subject of the desktop app that runs T3 on this computer.
 LOCAL = "desktop-bootstrap"
 SENT = "ws.rpc.orchestration.dispatchCommand"
+LAUNCHED = "ws.rpc.orchestration.launchThread"
 OPENED = "EnvironmentAuth.authenticateWebSocket"
 RECENT = 600
 # T3 dates a client right after it accepts the connection.
@@ -101,22 +102,45 @@ def _start(row):
     return int(row.get("startTimeUnixNano") or 0) / 1e9
 
 
+def _t3(query, *values):
+    base = Path.home() / BASE
+    if os.name == "nt":
+        from .windows import local
+
+        local(base)
+    with closing(sqlite3.connect(base.as_uri() + "?mode=ro", uri=True, timeout=0.2)) as db:
+        return db.execute(query, values).fetchall()
+
+
+def _created(thread, command):
+    """The span that launches a thread names only its command. Receipts name the thread."""
+    if not re.fullmatch(r"[\w:.-]{8,200}", command):
+        return False
+    rows = _t3(
+        "SELECT DISTINCT aggregate_id FROM orchestration_command_receipts "
+        "WHERE command_id >= ? AND command_id < ?",
+        command,
+        command + "~",
+    )
+    return rows == [(thread,)]
+
+
 def _sent(thread, after, now):
     """Time, connection and kind of client of the messages sent to a thread, oldest first."""
     found = []
     for path in _logs()[:2]:
-        for row in _rows(path, thread.encode()):
-            info, links = row["attributes"], row.get("links")
+        rows = [*_rows(path, thread.encode()), *_rows(path, LAUNCHED.encode())]
+        for row in rows:
+            info, links, name = row["attributes"], row.get("links"), row.get("name")
+            if not isinstance(links, list) or len(links) != 1 or not after < _start(row) <= now + GAP:
+                continue
             if (
-                row.get("name") == SENT
+                name == SENT
                 and info.get("orchestration_v2.command_type") == "message.dispatch"
                 and info.get("orchestration_v2.thread_id") == thread
-                and isinstance(links, list)
-                and len(links) == 1
-                and after < _start(row) <= now + GAP
-            ):
+            ) or (name == LAUNCHED and _created(thread, str(info.get("orchestration_v2.command_id")))):
                 agent = str(info.get("user_agent.original"))
-                system = next((name for mark, name in SYSTEMS if mark in agent), "")
+                system = next((label for mark, label in SYSTEMS if mark in agent), "")
                 kind = (str(info.get("t3.client.surface")), system)
                 found.append((_start(row), str(links[0].get("traceId")), kind))
     return sorted(found)
@@ -136,17 +160,11 @@ def _moment(value):
 
 def _sessions():
     """Paired clients, also with a session that T3 has already replaced."""
-    base = Path.home() / BASE
-    if os.name == "nt":
-        from .windows import local
-
-        local(base)
-    with closing(sqlite3.connect(base.as_uri() + "?mode=ro", uri=True, timeout=0.2)) as db:
-        rows = db.execute(
-            "SELECT session_id, subject, proof_key_thumbprint, client_device_type, client_os, "
-            "last_connected_at, revoked_at, expires_at FROM auth_sessions "
-            "WHERE client_device_type != 'bot' ORDER BY issued_at DESC LIMIT 500"
-        ).fetchall()
+    rows = _t3(
+        "SELECT session_id, subject, proof_key_thumbprint, client_device_type, client_os, "
+        "last_connected_at, revoked_at, expires_at FROM auth_sessions "
+        "WHERE client_device_type != 'bot' ORDER BY issued_at DESC LIMIT 500"
+    )
     now, found = time.time(), []
     for session, subject, key, kind, system, seen, revoked, expires in rows:
         system = HOST if subject == LOCAL and not system else system

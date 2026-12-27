@@ -44,7 +44,7 @@ Workmesh informa al agente y muestra los datos en el estado y buzón locales. La
 T3 guarda el canal de cada mensaje, no el aparato. Sus registros locales permiten averiguarlo sin modificar T3.
 
 1. `server.trace.ndjson` relaciona cada mensaje con la conexión por la que llegó y con la hora en que se abrió.
-2. La tabla `auth_sessions` de la base local de T3 indica cuándo se conectó por última vez cada aparato emparejado. Workmesh la abre en modo de solo lectura y no consulta ninguna otra tabla.
+2. La tabla `auth_sessions` de la base local de T3 indica cuándo se conectó por última vez cada aparato emparejado. Para el mensaje que crea una conversación, `orchestration_command_receipts` relaciona la orden con ella. Workmesh abre la base en modo de solo lectura y no consulta ninguna otra tabla ni el texto de los mensajes.
 3. Si un solo aparato se conectó en ese momento, con un margen de dos segundos, ese es el aparato.
 4. Una conexión abierta hace horas puede haber perdido su inicio en el registro. Entonces se busca por tipo y sistema. Si solo hay un aparato emparejado que encaje, como el único Mac de escritorio, es ese. Un navegador no se resuelve así, porque puede estar en cualquiera.
 

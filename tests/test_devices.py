@@ -23,6 +23,7 @@ from workmesh.origins import windows_t3
 from workmesh.state import Store, actor_id
 
 SENT = "ws.rpc.orchestration.dispatchCommand"
+LAUNCHED = "ws.rpc.orchestration.launchThread"
 OPENED = "EnvironmentAuth.authenticateWebSocketUpgrade"
 TICKET = "NEVER_KEEP_TICKET"
 
@@ -42,6 +43,9 @@ class Devices(Project):
                 "CREATE TABLE auth_sessions(session_id TEXT PRIMARY KEY, subject TEXT, client_ip_address TEXT,"
                 "client_device_type TEXT, client_os TEXT, issued_at TEXT, expires_at TEXT,"
                 "last_connected_at TEXT, revoked_at TEXT, proof_key_thumbprint TEXT)"
+            )
+            t3.execute(
+                "CREATE TABLE orchestration_command_receipts(command_id TEXT PRIMARY KEY, aggregate_id TEXT)"
             )
         for ctx in (
             patch("workmesh.hook.schedule"),
@@ -219,6 +223,33 @@ class Devices(Project):
         self.assertEqual(visible("aa", 6), "Workmesh · Enviado desde Sergio's Samsung")
         self.client("spare", self.now - 8000)
         self.assertEqual(visible("zz", 5), "Workmesh · Enviado desde móvil, aparato sin identificar")
+
+    def launch(self, trace, command, thread):
+        self.span(
+            LAUNCHED,
+            "rpc" + command,
+            command,
+            self.now - 5,
+            {
+                "orchestration_v2.command_id": command,
+                "t3.client.surface": "mobile",
+                "user_agent.original": "okhttp/5.4.0",
+            },
+            [(trace, trace + "-ws")],
+        )
+        with closing(sqlite3.connect(self.base)) as t3, t3:
+            t3.execute("INSERT INTO orchestration_command_receipts VALUES(?,?)", (command + ":create", thread))
+
+    def test_the_message_that_creates_a_thread_is_found_by_its_command(self):
+        other = "00000000-0000-4000-8000-000000000000"
+        first = self.client("one", self.connect("aa", 400) + 0.3)
+        self.client("two", self.connect("bb", 300) + 0.3)
+        self.launch("bb", "command-b", other)
+        self.prompt()
+        self.assertIsNone(self.device())
+        self.launch("aa", "command-a", THREAD)
+        self.prompt()
+        self.assertEqual(self.device()["id"], first)
 
     def test_a_name_survives_the_sessions_that_t3_issues_again(self):
         start = self.connect("aa", 300)
