@@ -170,8 +170,17 @@ def _current(db, item, by_id):
     if expired and "answer" not in row:
         return None
     replaced = departed or row["epoch"] != by_id[row["asker"]]["details"].get("epoch", 0)
-    if replaced and not row.get("concerns"):
-        return None
+    if replaced:
+        if not row.get("concerns"):
+            return None
+        # Reusing a terminal for a different task retains its inbox, but the
+        # old objection needs at least one original plan to remain in scope.
+        epochs = row.get("epochs")
+        if epochs and not any(
+            epochs.get(actor) == by_id[actor]["details"].get("epoch", 0)
+            for actor in item["participants"]
+        ):
+            return None
     if row.get("review_source") and row["asker"] != item.get("verify_with"):
         return None
     changed = row.get("contract_stamp") != _contract_stamp(db, item, by_id)

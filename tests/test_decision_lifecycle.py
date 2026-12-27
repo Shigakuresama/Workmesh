@@ -106,6 +106,21 @@ class DecisionLifecycle(Project):
         with self.assertRaises(ValueError):
             discuss(self.db, c, current["case"], reopen=True)
 
+    def test_replacing_every_original_task_releases_a_dispute_without_erasing_mail(self):
+        a, b, case, _ = self.answered()
+        discuss(self.db, b, case, concern="Keep the first contract")
+        earlier = self.db.inbox(b)
+        publish(self.db, "codex", "server", replace=True, provide={"ship": "v4"})
+        self.assertEqual(feedback(self.db, b)[0]["next"], "contested")
+        publish(self.db, "claude", "ui", replace=True, use={"ship": "v5"})
+        current = feedback(self.db, a)[0]
+        self.assertNotEqual(current["case"], case)
+        self.assertEqual(current["next"], "clarify")
+        self.assertNotIn("answer", current)
+        self.assertEqual(discuss(self.db, a, current["case"])["next"], "ask")
+        self.assertEqual(discuss(self.db, b, current["case"])["next"], "pending")
+        self.assertEqual(self.db.inbox(b), earlier)
+
     def test_new_fields_for_the_same_endpoint_keep_one_pending_question(self):
         from workmesh.snapshot import describe
         from workmesh.state import actor_id
