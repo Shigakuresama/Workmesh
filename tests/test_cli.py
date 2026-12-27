@@ -1,7 +1,9 @@
 import json
+import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 
 from support import ROOT, Project, git
 
@@ -23,6 +25,19 @@ class CliTest(Project):
         self.assertNotEqual(p.returncode, 0)
         self.assertNotIn("Traceback", p.stderr)
         return p.stderr
+
+    def test_nested_clients_do_not_guess_the_owner_of_an_action(self):
+        with patch.dict(os.environ, {"CODEX_THREAD_ID": "outer", "CLAUDE_CODE_SESSION_ID": "inner"}):
+            a = self.call("--client", "codex", "plan", "Original plan")["id"]
+            b = self.call("--client", "claude", "plan", "Nested plan")["id"]
+            self.assertNotEqual(a, b)
+            self.call("--actor", b, "send", a, "Keep the old fields")
+            for command in [("plan", "Wrong owner"), ("inbox",), ("finish",)]:
+                self.assertIn("--actor", self.call(*command, ok=False))
+            self.assertEqual(len(self.call("--actor", a, "inbox")["messages"]), 1)
+            self.assertNotIn(a, [self.call("--session", "explicit", "plan", "Manual")["id"], b])
+            plans = {s["id"]: s["title"] for s in self.call("status", "--quick")["sessions"]}
+            self.assertEqual(plans[a], "Original plan")
 
     def test_eight_processes_share_one_question_and_each_receives_the_objection(self):
         trees = [self.root, self.tree("consumer"), self.tree("server")]

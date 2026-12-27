@@ -744,6 +744,12 @@ class Store:
             sender = self.own(actor)
             if not sender:
                 raise ValueError("Choose an existing sender")
+            recipient = self.get(to)
+            if recipient and not any(
+                tree["id"] == recipient["tree"] and tree["branch"] == recipient["branch"]
+                for tree in self.repo.worktrees
+            ):
+                raise ValueError("Recipient changed branch or worktree. Refresh the status.")
             origin = input_source(json.loads(sender["details"]), channel, speaker, now=now)
             return self.enqueue(actor, to, body, now, origin)
 

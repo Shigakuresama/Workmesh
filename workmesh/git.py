@@ -180,7 +180,9 @@ def parse_records(data: bytes) -> list:
                 {
                     "root": Path(values["worktree"]),
                     "head": head,
-                    "branch": label(branch or "@" + head[:12]),
+                    # Detached commits move HEAD without switching terminals. A space
+                    # keeps this label distinct from every possible Git branch.
+                    "branch": label(branch) if branch else "@detached HEAD",
                 }
             )
     return rows

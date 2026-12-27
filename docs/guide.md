@@ -10,6 +10,8 @@ Si hay planes incompatibles, comprueba las reglas existentes con `workmesh statu
 
 Trabaja desde dos terminales del mismo repo, incluso si usan ramas y directorios distintos. Sustituye las rutas por las tuyas. Estos ejemplos declaran intención y no editan archivos. Un agente con hook debe utilizar su propio `--actor ID` en lugar de inventar una identidad.
 
+Si una terminal hereda identificadores de varios clientes, indica `--actor ID` o selecciona `--client codex`, `--client claude` o `--client antigravity` antes del comando. Así un cliente anidado no puede cerrar el plan de otro por error. En una terminal sin hooks, usa `--session` con un nombre distinto por tarea.
+
 En la primera terminal, declara el proveedor.
 
 ```sh
@@ -112,6 +114,8 @@ workmesh --actor ID finish --status integrated
 ```
 
 El estado puede ser `pending`, `active`, `blocked`, `ended`, `done`, `abandoned`, `superseded` o `integrated`. Se derivan además `idle`, `switched` y `unavailable`. Al retomar una tarea cerrada revisa el estado, las decisiones y Git con una identidad propia. Una sesión caducada no autoriza a eliminar su trabajo. Si cambias de rama se obtiene otra identidad. Al recuperar un checkout anterior, revisa la fecha y el contenido antes de reanudar.
+
+Un commit con HEAD separado conserva el plan y el buzón de esa sesión en ese worktree. La revisión de Git se comprueba por separado. Al cambiar de rama, consulta el identificador actual de la sesión antes de enviar un mensaje. Si la rama original ya no está activa en ese worktree, `send` lo indica. Si reutilizas la terminal para otra tarea sin cambiar de rama, inicia el plan con `--replace`.
 
 ## Pruebas en proporción al riesgo
 

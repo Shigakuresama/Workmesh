@@ -121,15 +121,30 @@ def parser():
 
 
 def identity(args):
-    if args.session:
+    if args.session or args.actor:
         return args.client or "cli", args.session
+    found = []
     for name, key in (
         ("codex", "CODEX_THREAD_ID"),
         ("claude", "CLAUDE_CODE_SESSION_ID"),
         ("antigravity", "ANTIGRAVITY_CONVERSATION_ID"),
     ):
         if os.environ.get(key) and (not args.client or name == args.client):
-            return name, os.environ[key]
+            found.append((name, os.environ[key]))
+    if len(found) == 1:
+        return found[0]
+    if found and args.action in {
+        "plan",
+        "update",
+        "finish",
+        "discuss",
+        "origins",
+        "inbox",
+        "send",
+        "ack",
+        "verify",
+    }:
+        raise ValueError("Multiple clients detected. Select --actor, --client or --session.")
     return args.client or "cli", "pid-" + str(os.getppid())
 
 

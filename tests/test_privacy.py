@@ -39,6 +39,16 @@ class BoundaryTest(Project):
         self.assertNotIn("Key_9", json.dumps(sig))
         self.assertFalse(sig["partial"])
 
+    def test_secret_key_prefix_requires_a_boundary_for_sk(self):
+        for stem in ("task-transition", "risk-assessment", "disk_cache_manager", "ask-question-dialog"):
+            self.assertTrue(allowed_name(f"src/{stem}.ts"))
+            self.assertEqual(public_note("Review " + stem), "Review " + stem)
+        for prefix in ("sk-", "sk_", "vendor_sk-", "key=sk-", "ghp_", "embeddedgithub_pat_"):
+            value = prefix + "123456789example"
+            self.assertFalse(allowed_name("src/" + value + ".ts"))
+            with self.assertRaises(ValueError):
+                public_note("Review " + value)
+
     def test_source_named_session_but_no_private_artifacts(self):
         for p in ("auth/session.ts", "src/permissions.py", "server/auth/sessions/index.go"):
             self.assertTrue(allowed_name(p), p)

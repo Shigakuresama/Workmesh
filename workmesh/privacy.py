@@ -54,7 +54,7 @@ SENSITIVE = re.compile(
 _SECRET_PREFIX = (
     r"(?i)(?:\b(?:bearer|basic)\s+\S+|(?:token|key|pwd|pass(?:word)?|secret|cookie|auth(?:orization)?)"
     r"[\w.-]*\s*[:=]\s*\S|(?:https?|ssh|postgres(?:ql)?|mysql|redis|mongodb)://\S+|"
-    r"-----BEGIN|(?:sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza|eyJ)[a-z0-9_./+=-]{8,}|"
+    r"-----BEGIN|(?:(?<![a-z0-9])sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza|eyJ)[a-z0-9_./+=-]{8,}|"
     r"[\w.+-]+@[\w.-]+\.\w+"
 )
 SECRET = re.compile(_SECRET_PREFIX + r"|[a-z0-9_+=]{44,})")

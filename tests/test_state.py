@@ -77,6 +77,40 @@ class StateTest(Project):
             db.update(self.a, "codex", title="PASSWORD=test")
         self.assertFalse(db.db.in_transaction)
 
+    def test_detached_commit_keeps_plan_and_inbox_but_switch_ends_reachability(self):
+        git(self.root, "switch", "--detach", "-q")
+        with closing(Store(Repo(self.root))) as db:
+            first = actor_id(db.repo, "codex", "one")
+            second = actor_id(db.repo, "claude", "two")
+            db.update(first, "codex", title="Detached task")
+            db.update(second, "claude")
+            message = db.send(second, first, "Check the order")
+        put(self.root, "new.ts", "export const count = 1")
+        self.commit(self.root)
+        with closing(Store(Repo(self.root))) as db:
+            self.assertEqual(first, actor_id(db.repo, "codex", "one"))
+            self.assertEqual(db.own(first)["title"], "Detached task")
+            self.assertEqual(db.inbox(first)[0]["id"], message)
+        git(self.root, "switch", "-qc", "named")
+        with closing(Store(Repo(self.root))) as db:
+            sender = actor_id(db.repo, "claude", "two")
+            db.update(sender, "claude")
+            self.assertNotEqual(first, actor_id(db.repo, "codex", "one"))
+            with self.assertRaisesRegex(ValueError, "branch"):
+                db.send(sender, first, "Now unreachable")
+
+    def test_send_to_a_different_worktree_checks_its_current_branch(self):
+        other = self.tree()
+        with closing(Store(Repo(other))) as db:
+            peer = actor_id(db.repo, "claude", "peer")
+            db.update(peer, "claude")
+        with closing(Store(Repo(self.root))) as db:
+            db.update(self.a, "codex")
+            self.assertTrue(db.send(self.a, peer, "Please check the order"))
+        git(other, "switch", "-qc", "different")
+        with closing(Store(Repo(self.root))) as db, self.assertRaisesRegex(ValueError, "branch"):
+            db.send(self.a, peer, "Now unreachable")
+
     def test_concurrent_process_state_and_mail(self):
         db = self.store
         db.update(self.a, "codex")
