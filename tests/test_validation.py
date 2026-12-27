@@ -66,6 +66,48 @@ class VerificationTest(Project):
         self.assertEqual(result["outcome"], "obsolete")
         self.assertNotEqual(result["returncode"], 0)
 
+    def test_detached_worktrees_on_one_commit_do_not_share_a_success(self):
+        peer = self.tree("peer")
+        command = self.command[:-1] + [
+            f"import os; raise SystemExit(0 if os.getcwd() == {str(self.root)!r} else 9)"
+        ]
+        for root, expected in ((self.root, "passed"), (peer, "failed")):
+            git(root, "switch", "--detach")
+            with closing(Store(Repo(root))) as db:
+                actor = actor_id(db.repo, "codex", "check")
+                result = verify(db, actor, command, "unit", "local", True)
+                self.assertEqual(result["outcome"], expected)
+
+    def test_relative_program_is_resolved_from_the_test_directory(self):
+        subdir = self.root / "subdir"
+        subdir.mkdir()
+        program = put(self.tmp, "tools/check", "#!/bin/sh\nexit 0\n")
+        program.chmod(0o700)
+        put(self.root, "tools/check", "#!/bin/sh\nexit 0\n").chmod(0o700)
+        original = os.getcwd()
+        try:
+            os.chdir(subdir)
+            with patch.dict(os.environ, {"PATH": "../tools" + os.pathsep + os.environ["PATH"]}):
+                for command in (["../tools/check"], ["check"]):
+                    with self.subTest(command=command):
+                        program.write_text("#!/bin/sh\nexit 0\n")
+                        self.assertEqual(self.run_check(command=command)["outcome"], "passed")
+                        program.write_text("#!/bin/sh\nexit 19\n")
+                        self.assertEqual(self.run_check(command=command)["returncode"], 19)
+        finally:
+            os.chdir(original)
+
+    def test_concurrent_exclusion_invalidates_a_running_check(self):
+        def change_config(*args):
+            with closing(Store(Repo(self.root))) as other:
+                other.configure({"exclude": ["common.ts"]})
+            return 0
+
+        with patch("workmesh.validation.execute", side_effect=change_config):
+            result = self.run_check()
+        self.assertEqual(result["outcome"], "obsolete")
+        self.assertFalse(result["shareable"])
+
     def test_concurrent_equivalent_check_has_one_executor(self):
         entered, leave = threading.Event(), threading.Event()
         results = []

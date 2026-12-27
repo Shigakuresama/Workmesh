@@ -20,6 +20,14 @@ MAX_TOTAL = 24 << 20
 MAX_RUNTIME = 1800
 
 
+def _program(root, name):
+    """Match subprocess(cwd=root) without changing this process's directory."""
+    if os.path.dirname(name):
+        return shutil.which(str(root / name))
+    search = os.pathsep.join(str(root / part) for part in os.get_exec_path())
+    return shutil.which(name, path=search)
+
+
 def _capture(db, command, tag, context):
     """For opt-in reuse, account for the index, working files, runtime and environment.
 
@@ -27,7 +35,9 @@ def _capture(db, command, tag, context):
     linked or ignored input makes the result ineligible rather than guessing.
     """
     repo = Repo(db.repo.root, db.config.get("base") or None)
-    if repo.key != db.repo.key or repo.branch != db.repo.branch:
+    if repo.key != db.repo.key or repo.tid != db.repo.tid or repo.branch != db.repo.branch:
+        return None
+    if db.config != (db.cached("config") or {}):
         return None
     if git(repo.root, "ls-files", "--others", "--directory", "--ignored", "--exclude-standard", "-z"):
         return None
@@ -58,12 +68,14 @@ def _capture(db, command, tag, context):
             return None
         entries.append((name, st.st_mode, digest(data)))
         stamps.append((st.st_ino, st.st_mtime_ns, st.st_ctime_ns))
-    exe = shutil.which(command[0])
+    exe = _program(repo.root, command[0])
     if not exe:
         return None
     st = Path(exe).stat()
     runtime = (
         str(Path(exe).resolve()),
+        st.st_dev,
+        st.st_ino,
         st.st_size,
         st.st_ctime_ns,
         st.st_mtime_ns,
@@ -72,11 +84,13 @@ def _capture(db, command, tag, context):
     )
     # Never persist argv, output, individual environment values or raw input hashes.
     key = digest(
-        "v1",
+        "v2",
         repo.key,
+        repo.tid,
         repo.head,
         repo.branch,
         repo.base_oid,
+        encode(db.config),
         idx,
         encode(entries),
         encode(runtime),
@@ -85,6 +99,8 @@ def _capture(db, command, tag, context):
         tag,
         context,
     )
+    if db.config != (db.cached("config") or {}):
+        return None
     return key, digest(encode(stamps))
 
 
