@@ -183,6 +183,19 @@ class HookTest(Project):
         self.assertIn("unknown authorship", str(reply))
         self.assertNotIn(writer, str(reply))
 
+    def test_a_live_author_is_not_called_inactive_after_the_reader_edits(self):
+        writer = actor_id(self.db.repo, "claude", "writer")
+        put(self.root, "notes.py", "first\n")
+        handle("claude", event(self.root, "claude", "writer", path="notes.py"))
+        # Antigravity receives no text before its edit, only on its next invocation.
+        handle("antigravity", event(self.root, "antigravity", "reader", "PreToolUse", "notes.py"))
+        put(self.root, "notes.py", "second\n")
+        handle("antigravity", event(self.root, "antigravity", "reader", path="notes.py"))
+        reply = str(handle("antigravity", event(self.root, "antigravity", "reader", "PreInvocation")))
+        self.assertIn("another session observed this edit", reply)
+        self.assertIn(writer, reply)
+        self.assertNotIn("not active now", reply)
+
     def test_detached_worktrees_without_sessions_cost_no_extra_reflog_queries(self):
         from workmesh.git import git as run
 

@@ -36,7 +36,7 @@ La opción `--claude-profile` añade otras cuentas de Claude que usan su propia 
 python3 -IBS setup.py update --claude-profile ~/.claude_personal
 ```
 
-La opción `--linked-antigravity` incluye únicamente perfiles locales en `~/.t3/userdata/providers/antigravity/<id>/config` con un enlace verificable a la configuración MCP global de Antigravity. Registra hooks y skill, sin leer los valores del servidor ni cambiar ese enlace. Guarda los perfiles elegidos para futuras actualizaciones y su retirada. Los perfiles autónomos, otros usuarios o directorios personalizados requieren su propia instalación. Un nombre de perfil comercial no identifica necesariamente la carpeta de configuración activa.
+La opción `--linked-antigravity` incluye únicamente perfiles locales en `~/.t3/userdata/providers/antigravity/<id>/config` con un enlace verificable a la configuración MCP global de Antigravity. En Windows T3 copia ese archivo, y la prueba es que `skills.json` incluya la carpeta global de skills. Registra los hooks y, fuera de Windows, la skill, sin leer los valores del servidor ni cambiar ese enlace. Guarda los perfiles elegidos para futuras actualizaciones y su retirada. Los perfiles autónomos, otros usuarios o directorios personalizados requieren su propia instalación. Un nombre de perfil comercial no identifica necesariamente la carpeta de configuración activa.
 
 ## Activar y comprobar
 
