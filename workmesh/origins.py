@@ -22,6 +22,7 @@ LIMIT = 1.3 if os.name == "nt" else 1.1
 DISPLAY = {"web": "web", "mobile": "móvil", "unknown": "canal desconocido"}
 KIND = {"mobile": "móvil", "tablet": "tableta", "desktop": "escritorio"}
 THREAD = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_-]{15,199}")
+SKILL = re.compile(r"(?<!\S)\$(?=[A-Za-z])")
 
 
 def human(item):
@@ -182,6 +183,17 @@ def capture(question, db):
     return result
 
 
+def _same(prompt, sent):
+    """T3 gives Claude `$skill` as `/skill`. After other text it repeats the command on a last line."""
+    if prompt == sent or not isinstance(sent, str):
+        return prompt == sent
+    prompt, sent = (SKILL.sub("/", text).rstrip() for text in (prompt, sent))
+    command = prompt[len(sent) + 1 :]
+    return prompt == sent or (
+        command.startswith("/") and sent.endswith(command) and prompt == f"{sent}\n{command}"
+    )
+
+
 def _matched(value, thread, text):
     if not isinstance(value, dict):
         return None
@@ -198,7 +210,7 @@ def _matched(value, thread, text):
     if (
         not human(row)
         or row.get("role") != "user"
-        or (text is not None and row.get("text") != text)
+        or (text is not None and not _same(text, row.get("text")))
         or row.get("runId") != meta["activeRunId"]
         or row.get("creationSource") not in CHANNELS
     ):

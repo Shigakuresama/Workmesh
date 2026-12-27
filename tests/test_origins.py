@@ -95,6 +95,22 @@ class Origins(Project):
                 )
         self.assertLessEqual(len(json.loads(self.db.get(self.who)["details"])["inputs"]), 8)
 
+    def test_a_skill_that_t3_turns_into_a_command_is_still_the_same_message(self):
+        for prompt, sent, same in (
+            ("/workmesh fix it", "$workmesh fix it", True),
+            ("/workmesh", "$workmesh ", True),
+            ("Then /workmesh fix it\n/workmesh fix it", "Then $workmesh fix it", True),
+            ("Print $env:HOME /ui now\n/ui now", "Print $env:HOME $ui now", True),
+            ("/workmesh fix it", "$workmesh another", False),
+            ("/workmesh fix it", "Then $workmesh fix it", False),
+            ("Then /workmesh fix it\n/other task", "Then $workmesh fix it", False),
+            ("cost 5", "cost $5", False),
+        ):
+            with self.subTest(prompt=prompt, sent=sent):
+                result, _ = self.prompt(reply("web", sent), "claude", prompt=prompt)
+                self.assertEqual("T3 web" in str(result), same)
+                self.prompt(None, "claude")
+
     def test_antigravity_ambiguous_invocation_does_not_inherit_an_earlier_surface(self):
         a = actor_id(self.db.repo, "antigravity", "local")
         b = publish(self.db, "codex", "other")["id"]
