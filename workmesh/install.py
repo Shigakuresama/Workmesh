@@ -203,9 +203,15 @@ def _atomic(base, path, before, after, mode):
 
             private(Path(tmp))
             if before is not None:
-                replace(path, tmp)
+                return replace(path, tmp)
             else:
                 os.rename(tmp, path)
+        elif before is None:
+            # Publish a fully written new file only if the name is still free.
+            try:
+                os.link(tmp, path)
+            except FileExistsError as exc:
+                raise Conflict(f"Otro proceso creó {path}.") from exc
         else:
             os.replace(tmp, path)
     finally:
@@ -318,6 +324,8 @@ def manage(action, clients=None, dry=False, linked_antigravity=False):
 
         def plan(path, after, mode=0o600, *, expected=None, config=False):
             before = readable(base, path)
+            if config and before != expected:
+                raise Conflict(f"Cambió {path}.")
             if not config and before is not None and digest(before) != expected:
                 raise Conflict(f"No se reemplazará un archivo ajeno o modificado en {path}.")
             if after == before:
@@ -398,9 +406,7 @@ def manage(action, clients=None, dry=False, linked_antigravity=False):
                 plan(path, data, 0o700 if path == launcher else 0o600, expected=owned.get(key))
                 owned[key] = digest(data)
         for path, raw, after in cfg:
-            if readable(base, path) != raw:
-                raise Conflict(f"Cambió {path}.")
-            plan(path, after, config=True)
+            plan(path, after, expected=raw, config=True)
         if remove:
             for path, stamp in {**owned, **builds}.items():
                 plan(base / path, None, expected=stamp)
@@ -421,12 +427,25 @@ def manage(action, clients=None, dry=False, linked_antigravity=False):
             completed = []
             try:
                 for path, before, after, oldmode, mode in operations:
-                    _atomic(base, path, before, after, mode)
+                    backup = _atomic(base, path, before, after, mode)
                     completed.append((path, before, after, oldmode))
+                    if backup is not None:
+                        backup.unlink()
             except BaseException:
+                failures = []
                 for path, before, after, oldmode in reversed(completed):
-                    if readable(base, path) == after:
-                        _atomic(base, path, after, before, oldmode)
+                    try:
+                        if readable(base, path) == after:
+                            backup = _atomic(base, path, after, before, oldmode)
+                            if backup is not None:
+                                backup.unlink()
+                    except (OSError, Conflict) as exc:
+                        # A locked recovery file must not prevent independent restorations.
+                        failures.append(exc)
+                if failures:
+                    raise Conflict(
+                        "Reversión incompleta. Revisa los archivos de recuperación."
+                    ) from failures[0]
                 raise
             if remove:
                 empty = {

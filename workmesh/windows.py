@@ -240,7 +240,8 @@ def replace(destination, temporary):
             # Windows rename refuses to overwrite a destination created in this gap.
             os.rename(backup, destination)
         raise
-    backup.unlink()
+    # The caller must record the completed replacement before attempting cleanup.
+    return backup
 
 
 @lru_cache(maxsize=8)

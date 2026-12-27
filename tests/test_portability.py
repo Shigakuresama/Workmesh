@@ -108,7 +108,9 @@ class WindowsRecovery(unittest.TestCase):
                         with self.assertRaises(OSError):
                             replace(target, tmp)
                     else:
-                        replace(target, tmp)
+                        backup = replace(target, tmp)
+                        self.assertEqual(backup.read_text(), "prior")
+                        backup.unlink()
                     expected = "concurrent" if failure == 99 else "prior" if failure else "new"
                     self.assertEqual(target.read_text(), expected)
                     old = [p.read_text() for p in Path(directory).iterdir() if p not in (target, tmp)]

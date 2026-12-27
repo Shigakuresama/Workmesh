@@ -161,6 +161,80 @@ class SetupTest(unittest.TestCase):
         self.assertFalse(self.bin.exists())
         self.assertFalse((self.home / ".local/share/workmesh/install.json").exists())
 
+    def test_new_setting_appearing_at_publication_is_never_replaced(self):
+        from unittest.mock import patch
+
+        from workmesh import install
+
+        self.codex.unlink()
+        read = install.readable
+        count = 0
+
+        def race(base, path):
+            nonlocal count
+            raw = read(base, path)
+            count += 1
+            if count == 2:
+                path.write_text('{"parallel":true}')
+            return raw
+
+        with patch("workmesh.install.readable", side_effect=race), self.assertRaises(install.Conflict):
+            install._atomic(self.home, self.codex, None, b"{}", 0o600)
+        self.assertEqual(self.codex.read_text(), '{"parallel":true}')
+
+    def test_configuration_keeps_the_original_used_to_merge_hooks(self):
+        from unittest.mock import patch
+
+        from workmesh import install
+
+        read = install.readable
+        count = 0
+
+        def race(base, path):
+            nonlocal count
+            raw = read(base, path)
+            if path == self.codex:
+                count += 1
+                if count == 2:
+                    path.write_text('{"parallel":true}')
+            return raw
+
+        with (
+            patch.dict(os.environ, self.env),
+            patch("workmesh.install.readable", side_effect=race),
+            self.assertRaises(install.Conflict),
+        ):
+            install.manage("install")
+        self.assertEqual(self.codex.read_text(), '{"parallel":true}')
+        self.assertEqual(self.agy.read_bytes(), self.initial[self.agy])
+        self.assertEqual(self.claude.read_bytes(), self.initial[self.claude])
+        self.assertFalse(self.bin.exists())
+
+    def test_backup_cleanup_failure_rolls_back_the_current_change_too(self):
+        from unittest.mock import Mock, patch
+
+        from workmesh import install
+
+        commit = install._atomic
+        locked = Mock()
+        locked.unlink.side_effect = PermissionError("in use")
+
+        def write(*args):
+            backup = commit(*args)
+            if args[1] == self.codex and args[2] == self.initial[self.codex]:
+                return locked
+            return backup
+
+        with (
+            patch.dict(os.environ, self.env),
+            patch("workmesh.install._atomic", side_effect=write),
+            self.assertRaises(PermissionError),
+        ):
+            install.manage("install")
+        self.assertEqual({p: p.read_bytes() for p in self.initial}, self.initial)
+        self.assertFalse(self.bin.exists())
+        self.assertFalse((self.home / ".local/share/workmesh/install.json").exists())
+
     def test_missing_profile_is_not_recreated_by_uninstall(self):
         self.manage("install")
         self.agy.unlink()
