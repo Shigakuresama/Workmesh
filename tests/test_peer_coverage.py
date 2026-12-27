@@ -19,6 +19,44 @@ class PeerCoverageTest(Project):
         self.addCleanup(store.close)
         return store
 
+    def test_unregistered_detached_consumer_of_removed_export(self):
+        put(self.root, "tsconfig.json", '{"compilerOptions":{"paths":{"@contracts/*":["src/*"]}}}')
+        put(self.root, "src/orders.ts", "export interface LegacyQuote { total: number }\n")
+        self.commit(self.root)
+        peer = self.tmp / "detached-consumer"
+        git(self.root, "worktree", "add", "-q", "--detach", str(peer))
+        put(self.root, "src/orders.ts", "export interface ActiveOrder { id: string }\n")
+        put(
+            peer,
+            "app/quote.ts",
+            "import type {LegacyQuote} from '@contracts/orders'\nexport const quote: LegacyQuote = {total: 10}\n",
+        )
+        data = report(self.ledger(self.root), deep=True)
+        hits = pair_alerts(data, "src/orders.ts", "app/quote.ts")
+        self.assertIn(
+            ("export-removed", "LegacyQuote", "high"),
+            [(a["code"], a["evidence"], a["severity"]) for a in hits],
+        )
+        self.assertEqual(data["coverage"]["peer_trees"], 1)
+        self.assertEqual(data["coverage"]["skipped_trees"], 0)
+
+    def test_detached_observation_rejects_a_moved_or_different_tree(self):
+        peer = self.tmp / "detached-drift"
+        git(self.root, "worktree", "add", "-q", "--detach", str(peer))
+        origin = Repo(self.root)
+        row = next(r for r in origin.worktrees if r["root"] == peer)
+        other = Repo(peer)
+        self.assertTrue(other.matches_worktree(origin.key, row))
+        self.assertFalse(other.matches_worktree("different project", row))
+        self.assertFalse(other.matches_worktree(origin.key, dict(row, id=origin.tid)))
+        self.assertFalse(other.matches_worktree(origin.key, dict(row, branch=other.branch + "0")))
+        git(peer, "switch", "-qc", "named")
+        self.assertFalse(Repo(peer).matches_worktree(origin.key, row))
+        git(peer, "switch", "--detach", "-q")
+        put(peer, "change.ts", "export const total = 3")
+        self.commit(peer)
+        self.assertFalse(Repo(peer).matches_worktree(origin.key, row))
+
     def test_uncommitted_peer_consumer_over_shared_alias(self):
         put(
             self.root,

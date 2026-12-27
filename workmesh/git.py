@@ -273,6 +273,22 @@ class Repo:
         self.head, self.branch = current["head"], current["branch"]
         self.set_base(base)
 
+    def matches_worktree(self, project_key, row):
+        """Check a discovered worktree before reading its files or its graph.
+
+        A detached peer without registered sessions has no task anchor yet.
+        Its project, physical tree, detached state and commit must still match.
+        """
+        return (
+            self.key == project_key
+            and self.tid == row["id"]
+            and self.head == row["head"]
+            and (
+                self.branch == row["branch"]
+                or (row["branch"] == DETACHED and self.branch.startswith(DETACHED + " "))
+            )
+        )
+
     def identify_peers(self, trees):
         """Resolve only detached peers with ledger entries, including on recheck."""
         self._session_trees.update(trees)

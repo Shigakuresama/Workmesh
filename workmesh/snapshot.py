@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from .git import DETACHED, GitError, Repo
+from .git import GitError, Repo
 from .privacy import MAX_FILE, MAX_WATCHED, digest, encode, read_file, safe_path
 from .signals import analyse, delta, supported
 from .state import PARSER_VERSION
@@ -114,15 +114,7 @@ def _read_tree(db, row, quick):
     repo = db.repo if row["id"] == db.repo.tid else Repo(row["root"])
     if repo is not db.repo and db.config.get("base") and repo.base != db.repo.base:
         repo.set_base(db.config["base"], tolerate_missing=True)
-    if (
-        repo.key != db.repo.key
-        or repo.tid != row["id"]
-        or repo.head != row["head"]
-        or (
-            repo.branch != row["branch"]
-            and not (row["branch"] == DETACHED and repo.branch.startswith(DETACHED + " "))
-        )
-    ):
+    if not repo.matches_worktree(db.repo.key, row):
         raise GitError("Worktree moved during discovery")
     cap = QUICK_FILES if quick else DEEP_FILES
     dirty = repo.dirty(timeout=0.65 if quick else 2)

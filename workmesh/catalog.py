@@ -335,12 +335,7 @@ def project_graphs(db, nodes):
             continue
         try:
             repo = Repo(row["root"])
-            if (repo.key, repo.tid, repo.branch, repo.head) != (
-                db.repo.key,
-                tree,
-                row["branch"],
-                row["head"],
-            ):
+            if not repo.matches_worktree(db.repo.key, row):
                 view["partial"] = True
                 continue
             peer = index_project(db, focus, repo=repo, seconds=min(1.5, deadline - time.monotonic()))
