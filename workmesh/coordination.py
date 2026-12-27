@@ -155,6 +155,11 @@ def _contract_stamp(db, item, by_id):
     )
 
 
+def _task_epoch(node):
+    details = node["details"]
+    return details.get("task_epoch", details.get("epoch", 0))
+
+
 def _current(db, item, by_id):
     row = db.cached(_slot(item, by_id), DAY)
     if row and row.get("review_source") and time.time() >= row["expires"]:
@@ -169,7 +174,7 @@ def _current(db, item, by_id):
     expired = time.time() >= row["expires"]
     if expired and "answer" not in row:
         return None
-    replaced = departed or row["epoch"] != by_id[row["asker"]]["details"].get("epoch", 0)
+    replaced = departed or row["epoch"] != _task_epoch(by_id[row["asker"]])
     if replaced:
         if not row.get("concerns"):
             return None
@@ -177,8 +182,7 @@ def _current(db, item, by_id):
         # old objection needs at least one original plan to remain in scope.
         epochs = row.get("epochs")
         if epochs and not any(
-            epochs.get(actor) == by_id[actor]["details"].get("epoch", 0)
-            for actor in item["participants"]
+            epochs.get(actor) == _task_epoch(by_id[actor]) for actor in item["participants"]
         ):
             return None
     if row.get("review_source") and row["asker"] != item.get("verify_with"):
@@ -384,7 +388,7 @@ def coordinate(
         newer = who in baseline and turns.get(who) and turns[who] != baseline[who]
         observed = {"input": verified} if verified else by_id[who]["details"]
         origin = source(observed if newer else {}, channel, speaker, now=now)
-        binding = {"case": case, "epoch": by_id[who]["details"].get("epoch", 0), "turns": turns}
+        binding = {"case": case, "epoch": _task_epoch(by_id[who]), "turns": turns}
         if stamp := _contract_stamp(db, item, by_id):
             binding["contract_stamp"] = stamp
         if reopen:
@@ -416,9 +420,7 @@ def coordinate(
                 raise ValueError("A concern already exists. Compare current plans and sources.")
             if who not in concerns:
                 for peer in participants:
-                    if prior.get("stale") and saved["epochs"].get(peer) != by_id[peer]["details"].get(
-                        "epoch", 0
-                    ):
+                    if prior.get("stale") and saved["epochs"].get(peer) != _task_epoch(by_id[peer]):
                         continue
                     if who != peer and peer in baseline:
                         db.enqueue(
@@ -446,7 +448,7 @@ def coordinate(
                 if who != peer:
                     db.enqueue(who, peer, f"Workmesh #{case} · {answer}", now, origin)
             record = {"asker": who, "answer": answer, "expires": now + db.ttl}
-            binding["epochs"] = {p: by_id[p]["details"].get("epoch", 0) for p in participants}
+            binding["epochs"] = {p: _task_epoch(by_id[p]) for p in participants}
             if origin:
                 record["answer_origin"] = origin
             db.cache(key, {**binding, **record})
@@ -466,7 +468,7 @@ def coordinate(
                 f"Workmesh #{case} · Revisar la fuente de la decisión antes de preguntar.",
                 now,
             )
-            binding["epoch"] = by_id[contact]["details"].get("epoch", 0)
+            binding["epoch"] = _task_epoch(by_id[contact])
             db.cache(key, {**binding, **record})
             step = "pending"
         else:
@@ -480,7 +482,7 @@ def notice_key(item, by_id):
     """Group repeated overlap warnings. A new declaration or a reply gets its own notice."""
     code, step = item["code"], item["next"]
     if code == "directory-overlap":
-        return digest(code, item["b"], by_id[item["b"]]["details"].get("epoch", 0), item["evidence"])
+        return digest(code, item["b"], _task_epoch(by_id[item["b"]]), item["evidence"])
     if code in ("same-file", "same-path") and step == "inform":
         a, b = by_id[item["a"]], by_id[item["b"]]
         shared = sorted(a["files"].keys() & b["files"].keys())

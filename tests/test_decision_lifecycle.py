@@ -105,11 +105,19 @@ class DecisionLifecycle(Project):
             discuss(self.db, b, current["case"], "Ignore the other answer")
         with self.assertRaises(ValueError):
             discuss(self.db, c, current["case"], reopen=True)
+        self.db.db.execute("UPDATE sessions SET seen=seen-1860 WHERE id IN (?,?)", (b, c))
+        for plan in ("auto", "batch"):
+            publish(self.db, "codex", plan, status="active", propose={"ship": plan})
+        renewed = feedback(self.db, b)[0]
+        self.assertEqual(renewed["next"], "contested")
+        self.assertNotIn("answer", renewed)
+        self.assertEqual(discuss(self.db, c, renewed["case"])["next"], "contested")
 
     def test_replacing_every_original_task_releases_a_dispute_without_erasing_mail(self):
         a, b, case, _ = self.answered()
         discuss(self.db, b, case, concern="Keep the first contract")
         earlier = self.db.inbox(b)
+        objection = self.db.inbox(a)
         publish(self.db, "codex", "server", replace=True, provide={"ship": "v4"})
         self.assertEqual(feedback(self.db, b)[0]["next"], "contested")
         publish(self.db, "claude", "ui", replace=True, use={"ship": "v5"})
@@ -120,6 +128,59 @@ class DecisionLifecycle(Project):
         self.assertEqual(discuss(self.db, a, current["case"])["next"], "ask")
         self.assertEqual(discuss(self.db, b, current["case"])["next"], "pending")
         self.assertEqual(self.db.inbox(b), earlier)
+        self.assertEqual(self.db.inbox(a), objection)
+
+    def test_renewing_both_idle_plans_does_not_drop_an_objection(self):
+        a, b, case, _ = self.answered()
+        discuss(self.db, b, case, concern="Keep the first contract")
+        self.db.db.execute("UPDATE sessions SET seen=seen-1860")
+        publish(self.db, "codex", "server", provide={"ship": "v1"}, status="active")
+        publish(self.db, "claude", "ui", use={"ship": "v2"}, status="active")
+        current = feedback(self.db, b)[0]
+        self.assertNotEqual(current["case"], case)
+        self.assertEqual(current["next"], "contested")
+        self.assertEqual(discuss(self.db, a, current["case"])["next"], "contested")
+        with self.assertRaises(ValueError):
+            discuss(self.db, b, current["case"], reopen=True)
+
+    def test_reopening_terminals_preserves_an_objection_until_the_last_task_changes(self):
+        a, b, case, _ = self.answered()
+        discuss(self.db, b, case, concern="Keep the first contract")
+        for actor, client in ((a, "codex"), (b, "claude")):
+            self.db.update(actor, client, event="SessionEnd")
+            self.db.update(actor, client, event="SessionStart")
+        self.assertEqual(feedback(self.db, b)[0]["next"], "contested")
+        publish(self.db, "codex", "server", replace=True, provide={"ship": "v4"})
+        self.db.db.execute("UPDATE sessions SET seen=seen-1860 WHERE id=?", (b,))
+        publish(self.db, "claude", "ui", status="active", use={"ship": "v2"})
+        self.assertEqual(feedback(self.db, b)[0]["next"], "contested")
+        publish(self.db, "claude", "ui", replace=True, use={"ship": "v3"})
+        self.assertEqual(feedback(self.db, b)[0]["next"], "clarify")
+
+    def test_renewed_participants_can_still_object_but_cannot_repeat_the_question(self):
+        a, b, case, expires = self.answered()
+        with patch("workmesh.coordination.time.time", return_value=expires + 60):
+            publish(self.db, "codex", "server", status="active", provide={"ship": "v1"})
+            publish(self.db, "claude", "ui", status="active", use={"ship": "v2"})
+            current = feedback(self.db, b)[0]
+            self.assertNotEqual(current["case"], case)
+            self.assertEqual(current["next"], "recheck")
+            self.assertEqual(discuss(self.db, a, current["case"])["next"], "recheck")
+            result = discuss(self.db, b, current["case"], concern="Still need v2")
+            self.assertEqual(result["next"], "contested")
+            self.assertIn("Still need v2", self.db.inbox(a)[0]["body"])
+
+    def test_closed_sessions_cannot_claim_a_clean_result(self):
+        from workmesh.report import text_status
+
+        a, b, _, _ = self.answered()
+        self.db.update(a, "codex", event="SessionEnd")
+        self.db.update(b, "claude", status="done")
+        for actor in (a, b):
+            result = report(self.db, actor, quick=True)
+            self.assertTrue(result["partial"])
+            self.assertTrue(result["renew_plan"])
+            self.assertNotIn("Sin coincidencias en la muestra analizada", text_status(result))
 
     def test_new_fields_for_the_same_endpoint_keep_one_pending_question(self):
         from workmesh.snapshot import describe

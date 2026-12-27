@@ -516,7 +516,7 @@ def report(
     nodes = reconcile(actors, snap["nodes"])
     base = dict(snap["base"], advanced=False)
     own = db.own(focus) if focus else None
-    renew_plan = bool(own and phase(own, int(time.time()), db.ttl) == "idle")
+    renew_plan = bool(own and phase(own, int(time.time()), db.ttl) not in LIVE)
     if own and db.repo.base_oid and own["base_oid"] and own["base_oid"] != db.repo.base_oid:
         base["advanced"] = True
         base["integrated"] = not base["behind"] and not base.get("unrelated") and not base["unavailable"]

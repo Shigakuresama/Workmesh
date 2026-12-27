@@ -526,7 +526,11 @@ class Store:
             if ("input" in (details or {}) or event == "SessionStart") and extra.get("lineage"):
                 self._clear_other_inputs(actor, client, extra["lineage"], now)
             if reset or (old and phase(old, now, self.ttl) in ("ended", "idle")):
-                # Rotate even if the next task reuses the same session within a second.
+                # A pause invalidates the evidence, not the task. Records from
+                # before this distinction used the activity epoch for both.
+                extra["task_epoch"] = (
+                    revision + 1 if reset else extra.get("task_epoch", extra.get("epoch", 0))
+                )
                 extra["epoch"] = revision + 1
             self.db.execute(
                 "INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?,?,?) "
