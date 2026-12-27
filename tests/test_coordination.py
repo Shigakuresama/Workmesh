@@ -246,6 +246,8 @@ class CoordinationTest(Project):
         self.assertEqual(matches[0]["next"], "inform")
         self.assertNotIn("case", matches[0])
         self.assertNotIn("systemMessage", self.hook("east", "PreToolUse", "src/pay/nested/two.ts"))
+        with patch("workmesh.hook.time.time", return_value=self.db.get(a)["seen"] + 660):
+            self.assertNotIn("systemMessage", self.hook("east", "PreToolUse", "src/pay/third.ts"))
 
     def test_foreign_changes_survive_branch_intro_and_multiple_peer_notices(self):
         self.hook("west", "SessionStart")

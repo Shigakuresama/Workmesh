@@ -174,6 +174,21 @@ class HookTest(Project):
         self.commit(self.root)
         self.assertNotIn("permissionDecision", str(handle("codex", req)))
 
+    def test_untracking_a_document_does_not_make_its_present_copy_a_foreign_deletion(self):
+        from workmesh.service import report
+
+        put(self.root, "README.md", "initial")
+        self.commit(self.root)
+        put(self.root, "README.md", "draft")
+        handle("claude", event(self.root, "claude", "writer", path="README.md"))
+        git(self.root, "rm", "--cached", "README.md")
+        who = actor_id(self.db.repo, "claude", "writer")
+        result = report(self.db, who)
+        self.assertFalse(
+            [a for a in result["alerts"] if a["code"] in {"delete-in-progress", "unattributed-change"}]
+        )
+        self.assertEqual(self.db.repo.dirty()["README.md"], "D?")
+
     def test_guard_requires_live_witness_and_exact_delete(self):
         self.db.configure({"guard": True})
         put(self.root, "common.ts", "export const nextId = 42")

@@ -9,6 +9,30 @@ from workmesh.state import Store
 
 
 class ImpactTest(Project):
+    def test_directory_inspection_cannot_report_clean_and_files_include_directory_plans(self):
+        put(self.root, "lib/part.ts", "export const pending = 1")
+        put(self.root, "library/other.ts", "export const independent = 1")
+        with closing(Store(Repo(self.root))) as db:
+            owner = publish(db, "codex", "refactor", paths=["lib"])["id"]
+            with self.assertRaisesRegex(ValueError, "directory"):
+                inspect_removal(db, "lib", deep=True)
+            self.assertIn(owner, inspect_removal(db, "lib/part.ts", deep=True)["concurrent"])
+            self.assertNotIn(owner, inspect_removal(db, "library/other.ts")["concurrent"])
+            db.update(owner, "codex", event="SessionEnd")
+            result = inspect_removal(db, "lib/part.ts")
+            self.assertNotIn(owner, result["concurrent"])
+            self.assertEqual(result["previous_sessions"], [])
+
+    def test_inspection_rejects_a_removed_directory_with_tracked_children(self):
+        put(self.root, "lib/part.ts", "export const pending = 1")
+        self.commit(self.root)
+        (self.root / "lib/part.ts").unlink()
+        (self.root / "lib").rmdir()
+        with closing(Store(Repo(self.root))) as db:
+            with self.assertRaisesRegex(ValueError, "directory"):
+                inspect_removal(db, "lib")
+            self.assertEqual(inspect_removal(db, "lib/part.ts")["uncommitted"], " D")
+
     def test_inspect_preserves_an_ended_sessions_uncommitted_work(self):
         from workmesh.snapshot import describe
         from workmesh.state import actor_id

@@ -130,7 +130,8 @@ def _read_tree(db, row, quick):
         status = dirty[p]
         # Hooks need a bounded fingerprint for other files too. Never feed
         # documentation, styles or unknown formats to the code index.
-        inspect = quick or p in code
+        # D? is a staged removal plus a separate working file at the same path.
+        inspect = quick or p in code or status == "D?"
         data = read_file(repo.root, p) if inspect else None
         conflict = "U" in status or status in ("AA", "DD")
         if (

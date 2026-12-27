@@ -299,7 +299,7 @@ def _messages(db, who, event, own, changed, pending, deletes, latest_input=None,
         if code == "import" or len(lines) >= priority + 3:
             continue
         key = notice_key(alert, peers)
-        ttl = DAY if code in ("same-file", "same-path") else min(LEASE, db.ttl)
+        ttl = DAY if code in ("same-file", "same-path", "directory-overlap") else min(LEASE, db.ttl)
         if key in seen or not due(key, ttl if step != "continue" else 900):
             continue
         seen.add(key)

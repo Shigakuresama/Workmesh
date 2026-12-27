@@ -65,7 +65,7 @@ La CLI muestra junto a cada ruta si existe un plan, una edición prevista, una e
 
 `api-field-removed` y `api-route-removed` señalan posibles roturas. `signature`, `shared-type`, `export-removed` e `indirect-consumer` orientan la revisión de consumidores. `schema-review` distingue una revisión general de `schema-consumer`, que requiere una operación potencialmente incompatible. `dependency-divergence` identifica versiones distintas y `architecture` una dependencia que otro plan declaró evitar. Un aviso no equivale a un diagnóstico definitivo.
 
-Al declarar una carpeta existente, Workmesh avisa una vez si otra sesión trabaja dentro de ella. No recorre su contenido ni reserva los archivos. Si recibe una ruta directa por enlace simbólico antes de editar, en Codex y Claude puede indicar `path-unverified`. Comprueba el destino y los cambios pendientes por separado. La ruta enlazada queda fuera del análisis y del control de borrado.
+Al declarar una carpeta existente, Workmesh agrupa los avisos por carpeta y plan de la otra sesión durante un día. No recorre su contenido ni reserva los archivos. Si recibe una ruta directa por enlace simbólico antes de editar, en Codex y Claude puede indicar `path-unverified`. Comprueba el destino y los cambios pendientes por separado. La ruta enlazada queda fuera del análisis y del control de borrado.
 
 ## Cómo ampliar el análisis
 
@@ -107,7 +107,7 @@ Los tres avisos de revisión permiten continuar en paralelo. Solo una dependenci
 
 ## Coordinar un relevo
 
-Cada sesión mantiene título, estado, revisión y rutas declaradas u observadas. Usa `--expected N` en una actualización condicional cuando hayas tomado una decisión sobre una lectura anterior. Si la revisión cambió, vuelve a consultar. Si el informe indica `renew_plan`, la sesión está inactiva. Vuelve a declarar el plan vigente y consulta el estado antes de integrar. La consulta por sí sola conserva el estado inactivo. Con `--replace` se inicia otro plan en esa misma sesión y se retiran rutas y declaraciones temporales anteriores. Las decisiones confirmadas tienen vigencia propia.
+Cada sesión mantiene título, estado, revisión y rutas declaradas u observadas. Usa `--expected N` en una actualización condicional cuando hayas tomado una decisión sobre una lectura anterior. Si la revisión cambió, vuelve a consultar. Si el informe indica `renew_plan`, la sesión está inactiva o cerrada. Si vas a retomar la tarea, vuelve a declarar el plan vigente y consulta el estado antes de integrar. La consulta por sí sola conserva el estado inactivo. Con `--replace` se inicia otro plan en esa misma sesión y se retiran rutas y declaraciones temporales anteriores. Las decisiones confirmadas tienen vigencia propia.
 
 ```sh
 workmesh --actor ID update --status blocked --needs ID_DEL_PROVEEDOR
@@ -132,7 +132,7 @@ workmesh inspect lib/orders.ts --symbol Order --deep
 workmesh inspect package.json --deep
 ```
 
-`inspect` comprueba la ruta solicitada en Git aunque quede fuera de la muestra general. Si hay trabajo sin commit, `uncommitted` indica el estado del índice y del archivo. `previous_sessions` señala sesiones anteriores que lo tocaron, sin atribuirles el contenido actual. También informa de consumidores, documentación, actividad concurrente y posibles dependencias sin importación observada. Los usos externos quedan en `unknown`. Comprueba también carga dinámica, publicación de paquetes, clientes externos, configuración del compilador y pruebas de integración. No hay borrado automático.
+`inspect` comprueba un archivo concreto en Git aunque quede fuera de la muestra general. Rechaza las carpetas. Al inspeccionar un archivo tiene en cuenta los planes activos sobre su carpeta y las carpetas superiores. Si hay trabajo sin commit, `uncommitted` indica el estado del índice y del archivo. `previous_sessions` señala sesiones anteriores que lo tocaron, sin atribuirles el contenido actual. También informa de consumidores, documentación, actividad concurrente y posibles dependencias sin importación observada. Los usos externos quedan en `unknown`. Comprueba también carga dinámica, publicación de paquetes, clientes externos, configuración del compilador y pruebas de integración. No hay borrado automático.
 
 ### Compartir solo una comprobación opcional
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import posixpath
 import re
 import time
@@ -373,6 +374,8 @@ def impact(db, paths, *, deep=False):
 
 def inspect_removal(db, name, symbol=None, *, deep=False):
     (name,) = paths_in(db, [name])
+    if (db.repo.root / name).is_dir():
+        raise ValueError("Choose an individual file inside this directory to inspect.")
     if symbol and not re.fullmatch(r"[\w$]{1,80}", symbol):
         raise ValueError("Use a single identifier")
     view = index_project(db, [name], deep=deep)
@@ -414,12 +417,27 @@ def inspect_removal(db, name, symbol=None, *, deep=False):
     # The selected path may fall outside the bounded snapshot. Check it
     # directly, including changes left behind by an interrupted session.
     try:
-        dirty = db.repo.dirty(paths=[name]).get(name)
+        changes = db.repo.dirty(paths=[name])
+        if any(p.startswith(name + "/") for p in changes):
+            raise ValueError("Choose an individual file inside this directory to inspect.")
+        dirty = changes.get(name)
     except GitError:
         dirty = None
         partial = True
-    touched = {r[0] for r in db.db.execute("SELECT actor FROM touches WHERE path=?", (name,))}
-    sessions = [s for s in db.sessions() if s["id"] in touched]
+    paths = [name]
+    while parent := posixpath.dirname(paths[-1]):
+        paths.append(parent)
+    marks = ",".join("?" for _ in paths)
+    touched, planned = set(), set()
+    for actor, path, mode, meta in db.db.execute(
+        f"SELECT actor,path,mode,meta FROM touches WHERE path IN ({marks})", paths
+    ):
+        if path == name:
+            touched.add(actor)
+        elif mode == "plan" and json.loads(meta).get("directory"):
+            planned.add(actor)
+    relevant = touched | planned
+    sessions = [s for s in db.sessions() if s["id"] in relevant]
     concurrent = {s["id"] for s in sessions if s["phase"] in LIVE}
     previous = []
     if dirty:
@@ -427,9 +445,9 @@ def inspect_removal(db, name, symbol=None, *, deep=False):
         previous = [
             {"id": s["id"], "phase": s["phase"]}
             for s in sessions
-            if s["tree"] == db.repo.tid and s["phase"] not in LIVE
+            if s["id"] in touched and s["tree"] == db.repo.tid and s["phase"] not in LIVE
         ]
-    partial |= len(previous) > 8 or len(sessions) < len(touched)
+    partial |= len(previous) > 8 or len(sessions) < len(relevant)
     for node in snap["nodes"]:
         if node.get("tree") == db.repo.tid and node["kind"] == "local":
             continue

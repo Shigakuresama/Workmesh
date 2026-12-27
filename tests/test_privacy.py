@@ -39,11 +39,29 @@ class BoundaryTest(Project):
         self.assertNotIn("Key_9", json.dumps(sig))
         self.assertFalse(sig["partial"])
 
-    def test_secret_key_prefix_requires_a_boundary_for_sk(self):
-        for stem in ("task-transition", "risk-assessment", "disk_cache_manager", "ask-question-dialog"):
+    def test_secret_key_prefixes_inside_ordinary_words(self):
+        for stem in (
+            "task-transition",
+            "risk-assessment",
+            "disk_cache_manager",
+            "ask-question-dialog",
+            "walkthroughs_and_demos",
+        ):
             self.assertTrue(allowed_name(f"src/{stem}.ts"))
             self.assertEqual(public_note("Review " + stem), "Review " + stem)
-        for prefix in ("sk-", "sk_", "vendor_sk-", "key=sk-", "ghp_", "embeddedgithub_pat_"):
+        for embedded in ("prefixghs_" + "X" * 36, "prefixsk-proj-" + "Y" * 32):
+            with self.assertRaises(ValueError):
+                public_note(embedded)
+        for prefix in (
+            "sk-",
+            "sk_",
+            "vendor_sk-",
+            "key=sk-",
+            "ghp_",
+            "ghs_",
+            "name_ghs_",
+            "embeddedgithub_pat_",
+        ):
             value = prefix + "123456789example"
             self.assertFalse(allowed_name("src/" + value + ".ts"))
             with self.assertRaises(ValueError):
