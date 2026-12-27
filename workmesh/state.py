@@ -346,6 +346,13 @@ class Store:
     def prune(self):
         now = int(time.time())
         with self.transaction():
+            # Once the session is gone, a sourced decision can outlive its author.
+            # Never remove the only evidence that a decision was withdrawn first.
+            self.db.execute(
+                "DELETE FROM declarations WHERE actor IN "
+                "(SELECT id FROM sessions WHERE seen < ? AND status IN ('abandoned','superseded'))",
+                (now - 14 * DAY,),
+            )
             self.db.execute("DELETE FROM sessions WHERE seen < ?", (now - 14 * DAY,))
             self.db.execute("DELETE FROM mail WHERE created < ?", (now - 3 * DAY,))
             self.db.execute(
@@ -476,6 +483,12 @@ class Store:
                 and old["status"] in FINAL
                 and (event in ("SessionStart", "UserPromptSubmit", "PreToolUse") or title is not None)
             )
+            if (
+                old
+                and old["status"] in ("abandoned", "superseded")
+                and (reset or (status and status not in ("abandoned", "superseded")))
+            ):
+                self.db.execute("DELETE FROM declarations WHERE actor=?", (actor,))
             if reset:
                 self.db.execute("DELETE FROM touches WHERE actor=?", (actor,))
                 self.db.execute("DELETE FROM declarations WHERE actor=? AND kind!='decide'", (actor,))

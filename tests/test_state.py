@@ -134,6 +134,29 @@ class StateTest(Project):
             self.assertEqual(db.sessions()[0]["phase"], "switched")
             self.assertEqual(db.declarations()[0]["validity"], "other-context")
 
+    def test_discarded_decisions_cannot_be_revived_by_pruning_or_a_new_task(self):
+        db = self.store
+        for actor, status in ((self.a, "abandoned"), (self.b, "superseded")):
+            db.update(actor, "codex", declarations=[("decide", "shop.api", "v1", "common.ts")])
+            db.update(actor, "codex", status=status)
+        db.update(self.a, "codex", event="UserPromptSubmit")
+        self.assertFalse(any(d["validity"] == "current" for d in db.declarations()))
+        with patch("workmesh.state.time.time", return_value=db.get(self.a)["seen"] + 15 * 86400):
+            db.prune()
+            self.assertFalse(db.declarations())
+
+    def test_documented_decision_survives_normal_retirement_until_it_expires(self):
+        db = self.store
+        db.update(self.a, "codex", declarations=[("decide", "shop.api", "v1", "common.ts")])
+        then = db.update(self.a, "codex", status="done")["seen"]
+        with patch("workmesh.state.time.time", return_value=then + 15 * 86400):
+            db.prune()
+            self.assertFalse(db.sessions())
+            self.assertEqual(db.declarations()[0]["validity"], "current")
+        with patch("workmesh.state.time.time", return_value=then + 31 * 86400):
+            db.prune()
+            self.assertFalse(db.declarations())
+
     def test_expiry_and_corruption(self):
         db = self.store
         db.update(self.a, "codex")

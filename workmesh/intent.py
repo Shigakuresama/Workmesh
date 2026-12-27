@@ -7,7 +7,7 @@ import time
 
 from .git import GitError
 from .privacy import digest, read_file
-from .rules import DOC, historical, rules, sections
+from .rules import DOC, historical, rules, sections, unique
 
 _NEGATIVE = {
     "no",
@@ -285,7 +285,7 @@ def topic_terms(term):
     return tuple(dict.fromkeys(terms))
 
 
-def references(db, term, local, *, expectations=None):
+def references(db, term, local, *, expectations=None, check_index=False):
     """Opt-in literal search, returning locations only. Prefer the working version over Git."""
     repo = db.repo
     stop = time.monotonic() + 1.5
@@ -294,7 +294,8 @@ def references(db, term, local, *, expectations=None):
     if not needles:
         return result
     try:
-        entries = repo.entries(repo.index_listing(), db.visible)
+        listing = repo.index_listing()
+        entries = repo.entries(listing, db.visible)
         docs = [p for p, oid in entries.items() if oid and DOC.search(p)]
         matches, complete = repo.matching_names(docs, needles, deadline=stop, ignore_case=True)
     except GitError:
@@ -319,6 +320,10 @@ def references(db, term, local, *, expectations=None):
         or len(candidates) > 40
         or any(not oid and DOC.search(p) for p, oid in entries.items())
     )
+    # An explicit relay comparison must not certify agreement from live files
+    # alone. Keep the ordinary topic lookup free of extra object reads.
+    if check_index:
+        indexed = repo.objects({p: entries[p] for p in candidates[:40] if entries.get(p)})
     for path in candidates[:40]:
         if time.monotonic() >= stop:
             result["partial"] = True
@@ -327,16 +332,19 @@ def references(db, term, local, *, expectations=None):
         if raw is None:
             result["partial"] = True
             continue
+        if check_index and not historical(path):
+            staged = indexed.get(path)
+            if staged is None or staged.replace(b"\r\n", b"\n") != raw.replace(b"\r\n", b"\n"):
+                result["partial"] = True
         if expectations and len(discrepancies) < 6 and not historical(path):
-            for key, entries in rules(raw).items():
-                active = [r for r in entries if r.status == "current"]
-                if (
-                    len(active) == 1
-                    and key in expectations
-                    and active[0].value not in expectations[key]
-                    and any(n in key.casefold() for n in needles)
-                ):
-                    discrepancies.append({"path": path, "line": active[0].line, "key": key})
+            for key, rows in rules(raw).items():
+                if key not in expectations or not any(n in key.casefold() for n in needles):
+                    continue
+                active = unique(rows)
+                if check_index and not active and any(r.status == "current" for r in rows):
+                    result["partial"] = True
+                if active and active.value not in expectations[key]:
+                    discrepancies.append({"path": path, "line": active.line, "key": key})
                     break
         first = None
         visible = (
@@ -357,6 +365,8 @@ def references(db, term, local, *, expectations=None):
             if first:
                 ranked.append((1, priority(path), first, path))
     result["partial"] |= len(ranked) > 10
+    if check_index and repo.index_listing() != listing:
+        result["partial"] = True
     if discrepancies:
         result["discrepancies"] = discrepancies
     result["matches"] = [{"path": path, "line": line} for _, _, line, path in sorted(ranked)[:10]]
@@ -407,9 +417,9 @@ def branch_notes(db, nodes, peers, focus, topic):
             for key, entries in rules(data).items():
                 if key not in claims or len(alerts) >= 6:
                     continue
-                active = [r for r in entries if r.status == "current"]
-                if len(active) == 1 and active[0].value not in claims[key]:
-                    line = active[0].line
+                active = unique(entries)
+                if active and active.value not in claims[key]:
+                    line = active.line
                     alerts.append(
                         {
                             "code": "branch-rule",

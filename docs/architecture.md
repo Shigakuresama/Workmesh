@@ -68,7 +68,7 @@ El registro reside fuera del repositorio en `~/.local/state/workmesh/<id>/ledger
 | Actividad y rutas | 30 minutos por defecto. Se calcula la edad de cada ruta de forma independiente. Una sesión inactiva puede retomarse. |
 | Sesión | Limpieza tras 14 días desde la última señal. Un cambio de rama o la desaparición del checkout invalida la atribución activa. |
 | Declaración | Hasta 30 días en disco. Requiere conservar la sesión y el contexto y que coincida la huella del archivo o el commit asociado. |
-| Decisión confirmada | Puede servir de referencia tras el cierre normal de su autor si su fuente continúa vigente. La decisión duradera debe vivir en el repositorio. |
+| Decisión confirmada | Puede servir de referencia tras el cierre normal de su autor si su fuente continúa vigente. Si la tarea se abandonó o fue sustituida, sus decisiones se retiran al reutilizar o limpiar la sesión. La decisión duradera debe vivir en el repositorio. |
 | Propuesta | Una decisión del mismo agente sobre la misma clave retira su propuesta. Las contradicciones se exponen con su procedencia. |
 | Buzón | Tres días desde el envío. Leer no confirma recepción. |
 | Avisos | Supresión habitual de repeticiones durante 15 minutos, sensible a la versión observada. Limpieza al día. |

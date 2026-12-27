@@ -213,7 +213,7 @@ def check(db, packet, branch=None):
             return result("recheck")
         # A matching section in one document can coexist with a conflicting
         # assignment in another. Reuse the bounded, location-only search.
-        extra = references(db, key, set(), expectations={key: {here.value}})
+        extra = references(db, key, set(), expectations={key: {here.value}}, check_index=True)
         partial = extra["partial"]
         alternatives = [
             {"path": d["path"], "line": d["line"]}

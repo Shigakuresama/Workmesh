@@ -136,6 +136,27 @@ class Relay(Project):
         self.commit(self.other)
         self.assertEqual(self.read()["status"], "match")
 
+    def test_staged_disagreement_cannot_be_hidden_by_the_working_copy(self):
+        path = "docs/current/policy.md"
+        put(self.other, path, self.key + "=different-policy")
+        git(self.other, "add", "--", path)
+        put(self.other, path, self.rule)
+        result = self.read()
+        self.assertIn(result["status"], ("conflicting-documents", "recheck"))
+        self.assertEqual(result["returncode"], 3)
+        self.assertNotIn("different-policy", str(result))
+        git(self.other, "add", "--", path)
+        self.assertEqual(self.read()["status"], "match")
+
+    def test_ambiguous_second_document_requires_review(self):
+        path = "docs/current/policy.md"
+        put(self.other, path, self.rule + self.key + "=different-policy\n")
+        self.commit(self.other)
+        result = self.read()
+        self.assertEqual(result["status"], "recheck")
+        self.assertTrue(result["other_documents_partial"])
+        self.assertNotIn("different-policy", str(result))
+
     def test_a_small_clock_difference_never_extends_expiry(self):
         with patch("workmesh.relay.time.time", return_value=self.packet["issued"] - 1):
             r = self.read()
