@@ -8,15 +8,15 @@
 
 ## Prueba sin instalar en la cuenta
 
-El archivo `workmesh-windows-check-1.4.0.zip` reúne la guía, el programa de ensayo y su suma de comprobación. Extrae los tres archivos juntos antes de empezar. La huella dentro del ZIP permite comprobar la extracción. Para comprobar la procedencia del ZIP usa el recibo de la entrega obtenido por un canal de confianza.
+El archivo `workmesh-windows-check-1.5.0.zip` reúne la guía, el programa de ensayo y su suma de comprobación. Extrae los tres archivos juntos antes de empezar. La huella dentro del ZIP permite comprobar la extracción. Para comprobar la procedencia del ZIP usa el recibo de la entrega obtenido por un canal de confianza.
 
 Usa un equipo de pruebas autorizado, con CPython 3.13 o posterior y Git para Windows moderno en PATH. Trabaja como usuario normal, desde una carpeta local en disco fijo, fuera de OneDrive y unidades de red. El intérprete, Git y la distribución deben ser de confianza. Esta prueba no necesita cuenta de un modelo, conexión a GitHub, repositorio de trabajo ni privilegios de administrador.
 
 En PowerShell, cambia a la carpeta extraída. Comprueba que la primera orden devuelve la huella del archivo `.pyz` que figura en `SHA256SUMS`. Si coincide, ejecuta la segunda orden.
 
 ```powershell
-Get-FileHash .\Probar-Workmesh-1.4.0.pyz -Algorithm SHA256
-py -3.13 -IBS .\Probar-Workmesh-1.4.0.pyz --require-windows
+Get-FileHash .\Probar-Workmesh-1.5.0.pyz -Algorithm SHA256
+py -3.13 -IBS .\Probar-Workmesh-1.5.0.pyz --require-windows
 ```
 
 Si se usa el código fuente extraído, el último comando equivalente es `py -3.13 -IBS .\tools\portable_smoke.py --require-windows`. Si se usa otro intérprete compatible, ajusta el selector de Python. El archivo único incluye su copia del programa. No requiere instalar paquetes de Python.
@@ -51,6 +51,6 @@ En un proyecto Git de ensayo, el equivalente de `workmesh doctor` es
 py -3.13 -IBS "$HOME\.local\share\workmesh\start.py" doctor
 ```
 
-El registro se ubica en `%LOCALAPPDATA%\Workmesh\state`. El lanzador aislado usa la ruta real del intérprete, sin cambiar PATH. Si el entorno permite MCP, el comando es el ejecutable absoluto de Python y los argumentos son `-IBS`, la ruta absoluta de `start.py` y `mcp`. En T3 administra ese registro mediante su herramienta de servidores. Comprueba cada entorno por separado. El instalador de Windows no incorpora perfiles enlazados de Antigravity. La lectura local automática del canal del mensaje de T3 permanece desactivada en Windows.
+El registro se ubica en `%LOCALAPPDATA%\Workmesh\state`. El lanzador aislado usa la ruta real del intérprete, sin cambiar PATH. Si el entorno permite MCP, el comando es el ejecutable absoluto de Python y los argumentos son `-IBS`, la ruta absoluta de `start.py` y `mcp`. En T3 administra ese registro mediante su herramienta de servidores. Comprueba cada entorno por separado. El instalador de Windows no incorpora perfiles enlazados de Antigravity. Workmesh lee el canal y el aparato del mensaje mediante `%USERPROFILE%\.t3\bin\t3.cmd`, solo si nadie más puede modificar ese archivo.
 
 Abre sesiones nuevas de los clientes que quieras usar. Comprueba la confianza y el evento de inicio en cada uno, las identidades distintas, el aviso al coincidir en el mismo archivo de ensayo y la pregunta única ante dos contratos incompatibles. Verifica la recepción en el otro buzón, el cierre y una sesión nueva. Distingue una respuesta del hook, su representación en pantalla y una decisión registrada. Actualiza o retira el perfil de ensayo con `py -3.13 -IBS .\setup.py update` o `py -3.13 -IBS .\setup.py uninstall`. La retirada conserva el registro. El paquete alternativo para cada cliente usa lanzadores POSIX. Para probar Windows usa las fuentes y el instalador.

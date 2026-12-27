@@ -1,4 +1,4 @@
-# Workmesh 1.4.0
+# Workmesh 1.5.0
 
 Coordinación local entre Codex, Claude Code y Antigravity para proyectos Git. Si alguien cambia un endpoint en otra rama, Workmesh puede avisar al agente que edita la pantalla que lo consume antes de que ninguno haga commit.
 
@@ -14,7 +14,7 @@ En T3, el agente puede distinguir si una entrada llegó por móvil o web cuando 
 
 **Análisis selectivo.** Los indicios débiles los revisa el agente. Ante una incompatibilidad concreta, debe informar qué se solapa y qué continuará. `status --deep` busca consumidores, pruebas que conectan tareas y reglas que afecten al cambio. [Cuándo avisar](docs/coordination.md#cuándo-investigar-antes-de-avisar) · [Qué quedó verificado](docs/verification.md).
 
-**Windows.** Para probarlo sin instalarlo en tu cuenta, extrae `workmesh-windows-check-1.4.0.zip` y abre `LEEME.txt`. El ensayo usa un perfil temporal y comprueba su propia limpieza. La [guía de Windows](docs/windows.md) detalla qué falta verificar en el equipo real.
+**Windows.** Para probarlo sin instalarlo en tu cuenta, extrae `workmesh-windows-check-1.5.0.zip` y abre `LEEME.txt`. El ensayo usa un perfil temporal y comprueba su propia limpieza. La [guía de Windows](docs/windows.md) detalla qué falta verificar en el equipo real.
 
 ## Verlo funcionar
 

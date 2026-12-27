@@ -42,7 +42,7 @@ La comprobación de Git ocurre antes de escribir. Una transacción corta `BEGIN 
 
 Una rama comunicada expresamente activa una comparación adicional cuando la sesión declaró claves o indicó un tema. Se leen objetos locales por commit, con límites de documentos y de tamaño. Las asignaciones en una línea propia se cotejan solo con las claves vigentes de la sesión consultante. Se omiten los bloques de código delimitados y las [secciones identificadas como sustituidas](origins.md). Un valor diferente devuelve una referencia para revisión, sin asumir un autor, conceder permisos, crear una consulta entre máquinas o establecer un orden de merge.
 
-[origins.py](../workmesh/origins.py) distingue el canal de la última entrada comprobada de T3, la persona declarada para un envío y el entorno de ejecución. La consulta opcional al cliente local de T3 se limita a la entrada inicial del turno. Compara el texto en memoria y solo entrega canal, evidencia y hora. Los clientes sin esa capacidad usan estado desconocido. [Privacidad, configuración y cobertura entre equipos](origins.md).
+[devices.py](../workmesh/devices.py) relaciona un mensaje verificado con el [aparato emparejado que abrió la conexión](origins.md#qué-aparato-envió-el-mensaje). [origins.py](../workmesh/origins.py) distingue el canal de la última entrada comprobada de T3, la persona declarada para un envío y el entorno de ejecución. La consulta opcional al cliente local de T3 se limita a la entrada inicial del turno. Compara el texto en memoria y solo entrega canal, evidencia y hora. Los clientes sin esa capacidad usan estado desconocido. [Privacidad, configuración y cobertura entre equipos](origins.md).
 
 ## Garantías y frontera de confianza
 

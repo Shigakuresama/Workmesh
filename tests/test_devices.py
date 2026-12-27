@@ -1,0 +1,229 @@
+"""Tell which paired T3 client sent a message, without keeping tickets or guessing."""
+
+import json
+import os
+import stat
+import subprocess
+import sys
+import time
+import unittest
+from datetime import datetime, timezone
+from unittest.mock import patch
+
+from support import ROOT, Project
+from test_hooks import event
+from test_origins import THREAD, reply
+
+from workmesh import devices
+from workmesh.git import Repo
+from workmesh.hook import handle
+from workmesh.origins import windows_t3
+from workmesh.state import Store, actor_id
+
+SENT = "ws.rpc.orchestration.dispatchCommand"
+OPENED = "EnvironmentAuth.authenticateWebSocketUpgrade"
+TICKET = "NEVER_KEEP_TICKET"
+
+
+class Devices(Project):
+    def setUp(self):
+        super().setUp()
+        self.db = Store(Repo(self.root))
+        self.addCleanup(self.db.close)
+        self.now = time.time()
+        self.log = self.home / ".t3/userdata/logs/server.trace.ndjson"
+        self.log.parent.mkdir(parents=True)
+        self.log.touch()
+        self.clients = []
+        for ctx in (
+            patch("workmesh.hook.schedule"),
+            patch("workmesh.devices.Path.home", return_value=self.home),
+            patch("workmesh.devices.WAIT", 0),
+            patch("workmesh.devices.run_t3", side_effect=self.command),
+            patch.dict(os.environ, {"T3CODE_THREAD_ID": THREAD}),
+        ):
+            ctx.start()
+            self.addCleanup(ctx.stop)
+
+    def command(self, *args, **_):
+        self.assertEqual(args, ("auth", "session", "list", "--json"))
+        return self.clients
+
+    def span(self, name, trace, ident, at, attributes=None, links=()):
+        row = {
+            "name": name,
+            "traceId": trace,
+            "spanId": ident,
+            "startTimeUnixNano": str(int(at * 1e9)),
+            "endTimeUnixNano": str(int(at * 1e9)),
+            "attributes": attributes or {},
+            "links": [{"traceId": t, "spanId": s} for t, s in links],
+        }
+        with self.log.open("a", encoding="utf-8") as out:
+            out.write(json.dumps(row) + "\n")
+
+    def client(self, ident, at, kind="mobile", system="Android"):
+        moment = datetime.fromtimestamp(at, timezone.utc).isoformat().replace("+00:00", "Z")
+        self.clients.append(
+            {
+                "sessionId": ident,
+                "client": {"label": "T3 Connect", "deviceType": kind, "os": system, "ipAddress": "10.9.8.7"},
+                "lastConnectedAt": moment,
+            }
+        )
+        return devices.client_id(ident)
+
+    def connect(self, trace, ago):
+        self.span(OPENED, trace, trace + "-auth", self.now - ago)
+        return self.now - ago
+
+    def send(self, trace, ago=1, thread=THREAD):
+        self.span(
+            SENT,
+            "rpc" + trace,
+            f"s{ago}{trace}",
+            self.now - ago,
+            {
+                "orchestration_v2.command_type": "message.dispatch",
+                "orchestration_v2.thread_id": thread,
+                "t3.client.surface": "mobile",
+                "user_agent.original": "okhttp/5.4.0",
+            },
+            [(trace, trace + "-ws")],
+        )
+
+    def prompt(self, channel="mobile"):
+        with patch("workmesh.origins.latest", return_value=reply(channel)):
+            return str(handle("claude", dict(event(self.root, "claude", "a", "UserPromptSubmit"))))
+
+    def device(self):
+        row = json.loads(self.db.get(actor_id(self.db.repo, "claude", "a"))["details"])
+        return (row.get("input") or {}).get("device")
+
+    def test_an_open_connection_names_only_the_client_that_started_it(self):
+        ident = self.client("phone-session", self.connect("aa", 300) + 0.3)
+        self.client("laptop-session", self.now - 9000, "desktop", "macOS")
+        self.send("aa")
+        text = self.prompt()
+        self.assertIn(f"mobile Android [{ident}]", text)
+        self.assertIn("unnamed", text)
+        self.assertEqual(self.device(), {"id": ident, "system": "mobile Android"})
+
+        devices.rename(ident, "Móvil de Ana")
+        self.send("aa", 0.5)
+        text = self.prompt()
+        self.assertIn('device label "Móvil de Ana"', text)
+        self.assertIn("does not prove who", text)
+        self.assertEqual(self.device()["name"], "Móvil de Ana")
+
+    def test_doubtful_evidence_never_picks_a_device(self):
+        with self.subTest("two clients connected at the same moment"):
+            start = self.connect("aa", 300)
+            self.client("one", start + 0.3)
+            self.client("two", start + 0.9)
+            self.send("aa", 5)
+            self.assertIn("T3 mobile · input channel only", self.prompt())
+            self.assertIsNone(self.device())
+        with self.subTest("two waiting messages from different connections, then a clear one"):
+            self.clients.clear()
+            ident = self.client("three", self.connect("bb", 200) + 0.2)
+            self.send("aa", 4)
+            self.send("bb", 3)
+            self.prompt()
+            self.assertIsNone(self.device())
+            self.send("bb", 2)
+            self.prompt()
+            self.assertEqual(self.device()["id"], ident)
+        with self.subTest("a prompt that nobody sent from a client"):
+            self.prompt()
+            self.assertIsNone(self.device())
+        with self.subTest("the start of the connection was rotated away"):
+            self.send("cc", 1)
+            self.prompt()
+            self.assertIsNone(self.device())
+        with self.subTest("another thread"):
+            self.send("bb", 0.5, thread="00000000-0000-4000-8000-000000000000")
+            self.prompt()
+            self.assertIsNone(self.device())
+
+    def test_tickets_addresses_and_session_ids_never_leave_the_reader(self):
+        start = self.connect("aa", 300)
+        self.client("raw-session-id", start + 0.3)
+        self.span(
+            "http.server GET",
+            "aa",
+            "aa-ws",
+            start,
+            {
+                "http.route": "/ws",
+                "url.query": f"clientDeviceModel=SM-1&clientOs=Android&wsTicket={TICKET}",
+                "url.full": f"http://10.9.8.7/ws?wsTicket={TICKET}",
+                "client.address": "10.9.8.7",
+            },
+        )
+        self.send("aa")
+        text = self.prompt() + json.dumps(devices.known())
+        self.assertIn("SM-1", text)
+        ledger = "".join(str(tuple(r)) for r in self.db.db.execute("SELECT * FROM cache"))
+        ledger += "".join(str(tuple(r)) for r in self.db.db.execute("SELECT * FROM sessions"))
+        for secret in (TICKET, "10.9.8.7", "raw-session-id", "NEVER_RECORD_PROMPT"):
+            self.assertNotIn(secret, text + ledger)
+
+    def test_the_command_runs_once_per_connection(self):
+        self.client("phone", self.connect("aa", 300) + 0.3)
+        with patch("workmesh.devices.run_t3", side_effect=self.command) as run:
+            for ago in (3, 2, 1):
+                self.send("aa", ago)
+                self.prompt()
+                self.assertTrue(self.device())
+        self.assertEqual(run.call_count, 1)
+
+    def test_a_missing_or_failing_source_keeps_the_plain_channel(self):
+        self.connect("aa", 300)
+        self.send("aa")
+        with patch("workmesh.devices.run_t3", return_value=None):
+            self.assertIn("T3 mobile · input channel only", self.prompt())
+        self.log.unlink()
+        self.assertIn("T3 mobile · input channel only", self.prompt())
+
+    def test_names_are_short_plain_private_and_removable(self):
+        ident = self.client("phone", self.now)
+        for wrong in ("", "x" * 25, "two\nlines", "a]b", 'a"b', "ana@example.com"):
+            with self.assertRaises(ValueError):
+                devices.rename(ident, wrong)
+        with self.assertRaises(ValueError):
+            devices.rename("ffffffff", "Móvil")
+        devices.rename(ident, "Móvil 2")
+        self.assertEqual(devices.known()[0]["name"], "Móvil 2")
+        file = devices.names_file()
+        if os.name == "posix":
+            self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)
+        devices.rename(ident, None)
+        self.assertNotIn("name", devices.known()[0])
+
+
+class Commands(unittest.TestCase):
+    def test_windows_shim_receives_only_plain_arguments(self):
+        shell, shim = r"C:\Windows\System32\cmd.exe", r"C:\Users\Ana López\.t3\bin\t3.cmd"
+        self.assertEqual(
+            windows_t3(shell, shim, ("auth", "session", "list", "--json")),
+            f'"{shell}" /d /v:off /s /c ""{shim}" auth session list --json"',
+        )
+        for unsafe in ("a&b", "a b", "%PATH%", 'a"b', "a|b", "^"):
+            with self.assertRaises(ValueError):
+                windows_t3(shell, shim, ("thread", "show", unsafe))
+        with self.assertRaises(ValueError):
+            windows_t3(shell, r"C:\Users\%x%\t3.cmd", ("auth",))
+
+    def test_cli_help_lists_devices(self):
+        p = subprocess.run(
+            [sys.executable, "-IBS", str(ROOT / "run.py"), "devices", "--help"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertIn("--name", p.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -4,7 +4,7 @@ import os
 import sys
 from pathlib import Path, PureWindowsPath
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 
 
 def windows_command(python, home):

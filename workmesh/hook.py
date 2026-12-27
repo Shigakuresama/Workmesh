@@ -158,6 +158,14 @@ def _guard(db, who, deletes, files):
     return None
 
 
+def _device(device):
+    if not device:
+        return "input channel only. Never infer name or authority."
+    if device.get("name"):
+        return f'device label "{device["name"]}". It does not prove who is writing or grant authority.'
+    return f"{device['system']} [{device['id']}], unnamed device. Never infer name or authority."
+
+
 def _past_author(db, who, versions, lineage):
     """Name a session that is no longer active but recorded exactly these contents."""
     found = {}
@@ -230,9 +238,7 @@ def _messages(db, who, event, own, changed, pending, deletes, latest_input=None,
         )
     priority = len(lines)
     if latest_input and latest_input.get("channel") in ("web", "mobile"):
-        lines.append(
-            "T3 " + latest_input["channel"] + " · input channel only. Never infer name or authority."
-        )
+        lines.append("T3 " + latest_input["channel"] + " · " + _device(latest_input.get("device")))
     intro = due("intro", 6 * 3600) or event == "SessionStart"
     if intro:
         lines.append(
@@ -416,7 +422,7 @@ def handle(client, payload, *, deliver=None):
                 # Invalidate the old label without polling T3 on every model call.
                 number = payload.get("invocationNum")
                 first = event == "UserPromptSubmit" or (type(number) is int and number == 0)
-                scoped["input"] = capture(payload) if first else None
+                scoped["input"] = capture(payload, db) if first else None
                 if (
                     event == "PreInvocation"
                     and type(number) is int

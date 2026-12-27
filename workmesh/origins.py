@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -16,7 +17,7 @@ from pathlib import Path
 
 CHANNELS = ("mobile", "web")
 DISPLAY = {"web": "web", "mobile": "móvil", "unknown": "canal desconocido"}
-THREAD = re.compile(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}")
+THREAD = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_-]{15,199}")
 
 
 def human(item):
@@ -44,36 +45,63 @@ def labels(items):
     return rows
 
 
-def latest(thread):
-    """Only the current message from the installed local CLI. Never search PATH or read a ledger."""
-    if not THREAD.fullmatch(thread) or os.name != "posix":
-        return None
+def windows_t3(shell, shim, args):
+    """The Windows launcher is a batch file. Only plain words may reach its shell."""
+    if re.search(r'["%!&|<>^\x00-\x1f]', shell + shim) or not all(
+        re.fullmatch(r"[A-Za-z0-9:_-]+", a) for a in args
+    ):
+        raise ValueError("Unsupported T3 command")
+    return f'"{shell}" /d /v:off /s /c ""{shim}" {" ".join(args)}"'
+
+
+def _posix_t3(args):
     import pwd
 
+    home = Path.home()
+    user = pwd.getpwuid(os.getuid())
+    if home != Path(user.pw_dir):
+        return None
+    binary = home / ".t3/bin/t3"
+    for path in (home, home / ".t3", binary.parent, binary):
+        s = path.lstat()
+        if stat.S_ISLNK(s.st_mode) or s.st_uid != os.getuid() or s.st_mode & 0o022:
+            return None
+    if not stat.S_ISREG(s.st_mode):
+        return None
+    env = {
+        "HOME": str(home),
+        "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
+        "LANG": "en_US.UTF-8",
+        "USER": user.pw_name,
+        "LOGNAME": user.pw_name,
+    }
+    if "TMPDIR" in os.environ:
+        env["TMPDIR"] = os.environ["TMPDIR"]
+    return [str(binary), *args], env
+
+
+def _native_t3(args):
+    from .windows import local, private, system_cmd
+
+    shim = Path.home() / ".t3/bin/t3.cmd"
+    local(shim)
+    # Whoever can change this file could run code as this account.
+    for path in (shim.parent, shim):
+        private(path, readers=True)
+    keep = ("SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATH", "PATHEXT", "USERPROFILE")
+    keep += ("HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "USERNAME")
+    return windows_t3(system_cmd(), str(shim), args), {k: os.environ[k] for k in keep if k in os.environ}
+
+
+def t3_json(*args, timeout):
+    """Read-only answer of the installed local T3. Never search PATH or open its database."""
     from .git import GitError, _bounded
 
     try:
-        home = Path.home()
-        user = pwd.getpwuid(os.getuid())
-        if home != Path(user.pw_dir):
+        command = _native_t3(args) if os.name == "nt" else _posix_t3(args)
+        if not command:
             return None
-        binary = home / ".t3/bin/t3"
-        for path in (home, home / ".t3", binary.parent, binary):
-            s = path.lstat()
-            if stat.S_ISLNK(s.st_mode) or s.st_uid != os.getuid() or s.st_mode & 0o022:
-                return None
-        if not stat.S_ISREG(s.st_mode):
-            return None
-        env = {
-            "HOME": str(home),
-            "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
-            "LANG": "en_US.UTF-8",
-        }
-        env.update(USER=user.pw_name, LOGNAME=user.pw_name)
-        if "TMPDIR" in os.environ:
-            env["TMPDIR"] = os.environ["TMPDIR"]
-        cmd = [str(binary), "thread", "show", thread, "--messages", "1", "--json"]
-        rc, raw = _bounded(cmd, env, None, 0.7, 192 * 1024)
+        rc, raw = _bounded(*command, None, timeout, 192 * 1024)
         return json.loads(raw) if rc == 0 else None
     except (
         OSError,
@@ -87,7 +115,14 @@ def latest(thread):
         return None
 
 
-def capture(payload):
+def latest(thread):
+    """Only the current message, from the installed local CLI."""
+    if not THREAD.fullmatch(thread):
+        return None
+    return t3_json("thread", "show", thread, "--messages", "1", "--json", timeout=0.9 if os.name == "nt" else 0.7)
+
+
+def capture(payload, db=None):
     """Match a hook input in memory and discard both texts. Fail closed for provenance only."""
     thread = os.environ.get("T3CODE_THREAD_ID", "")
     text = payload.get("prompt") or payload.get("lastUserInput")
@@ -99,7 +134,18 @@ def capture(payload):
         or len(text) > 65536
     ):
         return None
-    return _observed(thread, text)
+    result = _observed(thread, text)
+    if result and db:
+        from .devices import identify
+
+        try:
+            device = identify(db, thread)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, sqlite3.Error):
+            # T3's diagnostics are not a stable interface. The channel is still verified.
+            device = None
+        if device:
+            result["device"] = device
+    return result
 
 
 def _observed(thread, text):
@@ -181,7 +227,7 @@ def source(details, channel=None, speaker=None, *, now=None):
         and type(row.get("at")) is int
         and 0 <= at - row["at"] < 600
     ):
-        out = {k: row[k] for k in ("channel", "evidence", "at")}
+        out = {k: row[k] for k in ("channel", "evidence", "at", "device") if k in row}
     elif channel is not None or speaker is not None:
         out = {"channel": channel or "unknown", "evidence": "declared"}
     else:
@@ -199,7 +245,13 @@ def caption(origin):
         return ""
     evidence = "Última entrada de T3" if origin["evidence"] == "t3" else "Canal declarado"
     who = origin.get("speaker")
-    return f"{evidence} · " + DISPLAY[origin["channel"]] + (f" · nombre declarado {who}" if who else "")
+    return f"{evidence} · {place(origin)}" + (f" · nombre declarado {who}" if who else "")
+
+
+def place(origin):
+    device = origin.get("device")
+    detail = f" · {device.get('name') or device['system'] + ' ' + device['id']}" if device else ""
+    return DISPLAY[origin["channel"]] + detail
 
 
 def main():

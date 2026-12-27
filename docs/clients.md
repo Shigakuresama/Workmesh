@@ -77,6 +77,8 @@ El ZIP de Codex tiene la carpeta del catálogo y `plugins/codex`. Pasa a `market
 
 ## Actualizar desde una versión anterior
 
+La versión 1.5 reconoce el [aparato que envió cada mensaje de T3](origins.md#qué-aparato-envió-el-mensaje) y consulta el canal también en Windows.
+
 La versión 1.4 añade `--project` y `--claude-profile`, y admite en Windows los perfiles que Codex comparte en modo lectura con su entorno aislado. Una instalación sin esa opción sigue activa en todos los repositorios de la cuenta.
 
 En 1.3.1 cada worktree vuelve a comprobar sus propias pruebas opcionales. Los resultados anteriores caducan para la reutilización sin borrar el registro de sesiones. Se conserva la misma interfaz MCP de 1.3.

@@ -26,7 +26,7 @@ Comprueba en memoria hilo, ejecución activa, tipo de remitente y coincidencia e
 
 `workmesh --actor ID origins` permite ver hasta ocho entradas recientes del registro local de esa sesión una vez observado un canal. Incluye marcas de desconocido para evitar arrastrar datos. No reconstruye un historial. `status` muestra como máximo la última entrada reciente, durante menos de diez minutos. Una edición no renueva esa vigencia. El cliente puede omitir eventos, sobre todo al responder preguntas dentro de una ejecución. Por ello una etiqueta automática indica **última entrada observada**. Antes de asociarla a una decisión importante, la skill pide verificar el mensaje concreto.
 
-Para una respuesta se compara además la entrada con la observada al formular la pregunta. Para una objeción se comprueba si hay una entrada posterior al acuerdo. Se usa una marca interna de turno para distinguir una repetición del mismo evento. Si falta una entrada nueva, el complemento no reutiliza el canal de la instrucción anterior para firmar la respuesta. Tampoco deduce un nombre del canal. En Windows la consulta automática de T3 está desactivada. La comprobación puntual siguiente puede ayudar al agente.
+Para una respuesta se compara además la entrada con la observada al formular la pregunta. Para una objeción se comprueba si hay una entrada posterior al acuerdo. Se usa una marca interna de turno para distinguir una repetición del mismo evento. Si falta una entrada nueva, el complemento no reutiliza el canal de la instrucción anterior para firmar la respuesta. Tampoco deduce un nombre del canal. La comprobación puntual siguiente puede ayudar al agente.
 
 Una única excepción permite recuperar la etiqueta de Antigravity tras una reanudación. Cuando se va a registrar una respuesta u objeción y se había visto una entrada posterior a la pregunta o al acuerdo, se puede consultar otra vez al ejecutable de T3. Deben coincidir el canal, el hilo, la ejecución activa y la categoría del remitente y quedar tiempo de vigencia. La comprobación se hace antes de escribir y no prolonga la etiqueta. El agente debe seguir verificando la intervención concreta antes de atribuir un acuerdo.
 
@@ -38,6 +38,26 @@ workmesh --actor OTRO discuss CASO --concern "El cliente requiere confirmación 
 ```
 
 Workmesh informa al agente y muestra los datos en el estado y buzón locales. La interfaz original de T3 sigue intacta. Sus mensajes anteriores conservan la presentación de T3.
+
+## Qué aparato envió el mensaje
+
+T3 guarda el canal de cada mensaje, no el aparato. Sus registros locales permiten averiguarlo sin modificar T3.
+
+1. `server.trace.ndjson` relaciona cada mensaje con la conexión por la que llegó y con la hora en que se abrió.
+2. `t3 auth session list` indica cuándo se conectó por última vez cada aparato emparejado.
+3. Si un solo aparato se conectó en ese momento, con un margen de dos segundos, ese es el aparato.
+
+Con cero o varios candidatos, o si hay mensajes pendientes de conexiones distintas, el aparato queda sin identificar y se conserva el canal. Workmesh hace esta comprobación únicamente cuando ya ha verificado que el texto corresponde a una persona. Consulta los aparatos una vez por conexión.
+
+```sh
+workmesh devices
+workmesh devices --name 1c6742b9 "Móvil de Ana"
+workmesh devices --forget 1c6742b9
+```
+
+El nombre lo elige quien configura el equipo y vale para todos los proyectos de esa cuenta. Se guarda en `devices.json`, junto a los registros. **Identifica un aparato, no a la persona que escribe**, y no concede permisos. Al volver a emparejar un aparato, T3 le da otro identificador y hay que nombrarlo de nuevo. El modelo aparece en la lista cuando T3 ya ha cerrado la última conexión.
+
+El registro de T3 contiene credenciales temporales en las direcciones. El [lector](../workmesh/devices.py) usa solo los campos necesarios y no conserva líneas, direcciones IP ni identificadores de sesión de T3. Es un archivo de diagnóstico interno. Si T3 cambia su formato, Workmesh vuelve a mostrar solo el canal.
 
 ## Lectura puntual y portable
 

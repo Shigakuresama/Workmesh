@@ -1,0 +1,227 @@
+"""Which paired T3 client sent the latest message of a thread. Never which person.
+
+T3 stores only the channel of a message. Its local diagnostics link each message to a
+connection, and its command line dates the last connection of every paired client. The same
+file holds connection tickets, so only the fields named here are read and no line is kept.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import stat
+import tempfile
+import time
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import parse_qsl
+
+from .privacy import digest, public_note
+
+TRACE = ".t3/userdata/logs/server.trace.ndjson"
+SENT = "ws.rpc.orchestration.dispatchCommand"
+OPENED = "EnvironmentAuth.authenticateWebSocket"
+RECENT = 600
+# T3 dates a client right after it accepts the connection.
+GAP = 2
+# T3 writes its diagnostics in batches of up to one second.
+WAIT = 0.5
+NAME = re.compile(r"[^\W_][\w .'-]{0,23}")
+
+
+def run_t3(*args, timeout):
+    from .origins import t3_json
+
+    return t3_json(*args, timeout=timeout)
+
+
+def client_id(session):
+    return digest("t3-client", session)[:8]
+
+
+def _logs():
+    """The live file and its rotations, newest first."""
+    first = Path.home() / TRACE
+    found = []
+    for path in (first, *(first.with_name(f"{first.name}.{n}") for n in range(1, 11))):
+        try:
+            if os.name == "nt":
+                from .windows import local
+
+                local(path)
+            info = path.lstat()
+        except OSError:
+            continue
+        if (
+            stat.S_ISREG(info.st_mode)
+            and (os.name == "nt" or info.st_uid == os.getuid())
+            and info.st_size <= 32 << 20
+        ):
+            found.append((info.st_mtime, path))
+    return [path for _, path in sorted(found, reverse=True)]
+
+
+def _rows(path, needle):
+    """Parse only the lines that contain a literal. The file can end in a partial line."""
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return
+    at = 0
+    while (at := raw.find(needle, at)) >= 0:
+        start = raw.rfind(b"\n", 0, at) + 1
+        end = raw.find(b"\n", at)
+        at = len(raw) if end < 0 else end
+        try:
+            row = json.loads(raw[start:at])
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(row, dict) and isinstance(row.get("attributes"), dict):
+            yield row
+
+
+def _start(row):
+    return int(row.get("startTimeUnixNano") or 0) / 1e9
+
+
+def _sent(thread, after, now):
+    """Connection and time of the messages sent to a thread, oldest first."""
+    found = []
+    for path in _logs()[:2]:
+        for row in _rows(path, thread.encode()):
+            info, links = row["attributes"], row.get("links")
+            if (
+                row.get("name") == SENT
+                and info.get("orchestration_v2.command_type") == "message.dispatch"
+                and info.get("orchestration_v2.thread_id") == thread
+                and isinstance(links, list)
+                and len(links) == 1
+                and after < _start(row) <= now + GAP
+            ):
+                found.append((_start(row), str(links[0].get("traceId"))))
+    return sorted(found)
+
+
+def _opened(trace):
+    for path in _logs():
+        for row in _rows(path, trace.encode()):
+            if row.get("traceId") == trace and str(row.get("name")).startswith(OPENED):
+                return _start(row)
+    return None
+
+
+def _clients(timeout):
+    rows = run_t3("auth", "session", "list", "--json", timeout=timeout)
+    found = []
+    for row in rows if isinstance(rows, list) else []:
+        info = row.get("client") or {}
+        # Closed vocabularies in T3. Anything else could be free text.
+        words = [w for w in (info.get("deviceType"), info.get("os")) if re.fullmatch(r"\w{2,16}", w or "")]
+        seen = row.get("lastConnectedAt")
+        found.append(
+            {
+                "id": client_id(str(row.get("sessionId"))),
+                "system": " ".join(w for w in words if w != "unknown") or "unknown",
+                "seen": datetime.fromisoformat(seen.replace("Z", "+00:00")).timestamp() if seen else None,
+            }
+        )
+    return found
+
+
+def _connected_at(clients, moment):
+    near = [c for c in clients if c["seen"] and abs(c["seen"] - moment) <= GAP]
+    return near[0] if len(near) == 1 else None
+
+
+def identify(db, thread, timeout=0.9):
+    """The client of the one connection that can have sent this message, or None."""
+    now, key = time.time(), "t3-sent:" + digest(thread)[:20]
+    after = max(db.cached(key) or 0, now - RECENT)
+    until = time.monotonic() + (WAIT if _logs() else 0)
+    while not (sent := _sent(thread, after, now)) and time.monotonic() < until:
+        time.sleep(0.1)
+    if not sent:
+        return None
+    traces = {trace for _, trace in sent}
+    with db.transaction():
+        # Messages wait in order. With several connections, start again after all of them.
+        db.cache(key, sent[0][0] if len(traces) == 1 else sent[-1][0])
+    if len(traces) != 1:
+        return None
+    trace = traces.pop()
+    known = "t3-connection:" + digest(trace)[:20]
+    client = db.cached(known)
+    if not client:
+        opened = _opened(trace)
+        client = opened and _connected_at(_clients(timeout), opened)
+        if not client:
+            return None
+        client = {k: client[k] for k in ("id", "system")}
+        with db.transaction():
+            db.cache(known, client)
+    name = _names().get(client["id"])
+    return dict(client, name=name) if name else client
+
+
+def names_file():
+    from .state import home
+
+    return home() / "devices.json"
+
+
+def _names():
+    try:
+        data = json.loads(names_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {
+        k: v
+        for k, v in (data.items() if isinstance(data, dict) else ())
+        if isinstance(v, str) and NAME.fullmatch(v)
+    }
+
+
+def _models():
+    """T3 records the model of a phone when its connection closes."""
+    for path in _logs():
+        for row in _rows(path, b"clientDeviceModel="):
+            if row["attributes"].get("http.route") == "/ws":
+                query = dict(parse_qsl(str(row["attributes"].get("url.query"))))
+                model = query.get("clientDeviceModel", "")
+                if re.fullmatch(r"[\w ().,+-]{1,40}", model):
+                    yield _start(row), model
+
+
+def known(timeout=5):
+    """Paired clients for a person to name, latest connection first."""
+    clients, names = _clients(timeout), _names()
+    models = list(_models())
+    for client in clients:
+        near = {m for at, m in models if client["seen"] and abs(at - client["seen"]) <= GAP}
+        if len(near) == 1:
+            client["model"] = near.pop()
+        if client["id"] in names:
+            client["name"] = names[client["id"]]
+    return sorted(clients, key=lambda c: -(c["seen"] or 0))
+
+
+def rename(ident, name):
+    """Save a label for one paired client, or remove it."""
+    from .state import private_dir
+
+    names = _names()
+    if name is None:
+        names.pop(ident, None)
+    else:
+        name = public_note(name, 24)
+        if not NAME.fullmatch(name):
+            raise ValueError("Use a short device name with letters, numbers and spaces")
+        if ident not in {c["id"] for c in _clients(5)}:
+            raise ValueError("Unknown device. Run workmesh devices to see their identifiers")
+        names[ident] = name
+    file = names_file()
+    fd, temporary = tempfile.mkstemp(dir=private_dir(file.parent), prefix=".devices-")
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        json.dump(names, out, ensure_ascii=False, indent=2)
+    os.replace(temporary, file)
