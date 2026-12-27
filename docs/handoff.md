@@ -1,4 +1,4 @@
-# Entrega local de Workmesh 1.3.0
+# Entrega de Workmesh 1.3.1
 
 ## Empezar a trabajar
 
@@ -33,7 +33,7 @@ Al iniciar un hilo nuevo, verificar en el cliente concreto la presentación del 
 
 [Instalación, actualización y retirada](clients.md) · [Operación y recuperación](guide.md) · [Arquitectura](architecture.md) · [Auditoría y fuentes](sources.md)
 
-El instalador conserva la memoria local al desinstalar. En T3 se retira el registro por separado. El código del complemento se entrega en su propia carpeta y en los paquetes reproducibles de `dist/`. En el equipo piloto se conservaron los ZIP de referencia 1.0, 1.1 y 1.2. No se publicaron cambios al repositorio piloto ni a un registro remoto.
+El instalador conserva la memoria local al desinstalar. En T3 se retira el registro por separado. El código del complemento se entrega en su propia carpeta y en los paquetes reproducibles de `dist/`. En el equipo piloto se conservaron los ZIP de referencia 1.0, 1.1, 1.2 y 1.3.0. El código de Workmesh tiene su propio repositorio privado. La aplicación piloto queda fuera de la distribución.
 
 ## Mejoras recomendadas
 

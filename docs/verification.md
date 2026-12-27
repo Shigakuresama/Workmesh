@@ -1,4 +1,12 @@
-# Verificación de Workmesh 1.3.0
+# Verificación de Workmesh 1.3.1
+
+## Cambios revisados desde 1.3.0
+
+La prueba de directorios separados usa el mismo commit y el mismo entorno, pero un programa cuyo resultado depende de su directorio. Antes se reutilizaba el éxito del primero y se ocultaba el fallo del segundo. Ahora se observa el fallo. También se comprueba el programa resuelto desde la raíz de ejecución y se invalida el resultado si cambia la política local.
+
+Se simulan escrituras concurrentes durante la instalación, la imposibilidad de retirar un respaldo y la reapertura de sesiones descartadas. En dos clones desechables se comprueba que un documento ambiguo o una contradicción que solo existe en el índice de Git impidan confirmar un acuerdo.
+
+## Piloto y mediciones de 1.3.0
 
 27 de diciembre de 2026 UTC. **Instalación local comprobada en macOS.** Se probaron el núcleo y el instalador en Linux. [El ensayo para Windows](windows.md) está preparado y su ejecución nativa queda pendiente. Los ejemplos que escriben archivos, combinan ramas o ejecutan pruebas usaron proyectos temporales. El proyecto piloto se consultó en modo de lectura.
 
@@ -77,7 +85,7 @@ python3 -IBS tools/bench_notices.py /ruta/a/1.2.0/Workmesh/run.py
 python3 -B tests/benchmark.py --rounds 40 --hooks 12
 python3 -IBS tools/pack.py
 (cd dist && shasum -a 256 -c SHA256SUMS)
-python3 -IBS dist/Probar-Workmesh-1.3.0.pyz
+python3 -IBS dist/Probar-Workmesh-1.3.1.pyz
 ```
 
 [Decisiones y propuestas de los revisores](sources.md#coordinación-entre-equipos-en-la-versión-13) · [Estado y próximos pasos](handoff.md)

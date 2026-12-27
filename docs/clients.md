@@ -65,6 +65,8 @@ El ZIP de Codex tiene la carpeta del catálogo y `plugins/codex`. Pasa a `market
 
 ## Actualizar desde una versión anterior
 
+En 1.3.1 cada worktree vuelve a comprobar sus propias pruebas opcionales. Los resultados anteriores caducan para la reutilización sin borrar el registro de sesiones. Se conserva la misma interfaz MCP de 1.3.
+
 La versión 1.3 añade [revisión conjunta y avisos selectivos](coordination.md#cuándo-investigar-antes-de-avisar), [reglas con fuente](guide.md#reglas-con-una-fuente-vigente) y [referencias entre clones](relay.md). La interfaz de ocho herramientas se conserva. El registro local conserva las decisiones y recalcula las firmas de análisis antiguas a demanda. `relay` es una operación explícita de la CLI.
 
 La versión 1.2 añadió [avisos y consultas](coordination.md). Conserva los eventos, el registro de la versión 1.1 y la ruta del lanzador. Una terminal que ya estaba abierta puede conservar instrucciones o herramientas antiguas. Inicia otra conversación para cargar el conjunto completo. Una terminal inactiva recibe novedades cuando produce el siguiente evento compatible.
