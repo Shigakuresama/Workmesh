@@ -15,6 +15,7 @@ from pathlib import Path
 
 from . import __version__
 from .adapters import CLIENTS, registration
+from .git import GitError, Repo
 from .privacy import digest
 from .state import private_dir
 
@@ -311,7 +312,15 @@ def linked_profiles(base):
     return profiles
 
 
-def manage(action, clients=None, dry=False, linked_antigravity=False):
+def shared_folders(projects):
+    """Every worktree of a project has the same common directory."""
+    try:
+        return sorted({str(Repo(Path(p)).common) for p in projects})
+    except (GitError, OSError) as exc:
+        raise Conflict("Indica con --project la carpeta de un proyecto Git.") from exc
+
+
+def manage(action, clients=None, dry=False, linked_antigravity=False, projects=None):
     base = Path.home()
     if os.name == "nt":
         from .windows import elevated, local
@@ -337,6 +346,9 @@ def manage(action, clients=None, dry=False, linked_antigravity=False):
         previous = old.get("clients", {})
         if clients and (remove or action == "status"):
             raise Conflict("Usa --clients solo para instalar o ampliar la selección.")
+        if projects and action not in ("install", "update"):
+            raise Conflict("Usa --project solo para instalar o actualizar.")
+        scope = shared_folders(projects) if projects else old.get("projects", [])
         selected = list(dict.fromkeys(clients or list(previous) or CLIENTS))
         if set(selected) - set(CLIENTS):
             raise Conflict("Cliente desconocido.")
@@ -415,6 +427,7 @@ def manage(action, clients=None, dry=False, linked_antigravity=False):
                 "linked_antigravity": len(managed),
                 "intact": not cfg and not missing and set(managed) <= set(discovered),
                 "missing": missing,
+                "projects": scope or "all",
                 "launcher": str(launcher),
             }
         if not remove:
@@ -426,13 +439,17 @@ def manage(action, clients=None, dry=False, linked_antigravity=False):
                 key = target.relative_to(base).as_posix()
                 plan(target, data, expected=builds.get(key))
                 builds[key] = digest(data)
+            limit = json.dumps(scope)
             if os.name == "nt":
                 command = (
                     f"import runpy\nrunpy.run_path({str(release / 'run.py')!r}, run_name='__main__')\n"
                 )
+                if scope:
+                    command = f"import os\nos.environ['WORKMESH_PROJECTS'] = {limit!r}\n" + command
             else:
                 cmd = shlex.join([sys.executable, "-IBS", str(release / "run.py")])
-                command = "#!/bin/sh\nexec " + cmd + ' "$@"\n'
+                export = f"export WORKMESH_PROJECTS={shlex.quote(limit)}\n" if scope else ""
+                command = "#!/bin/sh\n" + export + "exec " + cmd + ' "$@"\n'
             runtime = {launcher: command.encode()}
             skill = src["skills/workmesh/SKILL.md"]
             for kind in selected:
@@ -458,6 +475,7 @@ def manage(action, clients=None, dry=False, linked_antigravity=False):
                     "builds": builds,
                     "clients": info,
                     "antigravity_profiles": profiles,
+                    **({"projects": scope} if scope else {}),
                 }
             )
         plan(receipt, new, expected=digest(original) if original is not None else None)
@@ -491,6 +509,12 @@ def main():
     p = argparse.ArgumentParser(description="Instalar Workmesh sin sustituir el harness del proyecto")
     p.add_argument("action", choices=["install", "update", "status", "uninstall"])
     p.add_argument("--clients", nargs="+", choices=CLIENTS)
+    p.add_argument(
+        "--project",
+        nargs="+",
+        metavar="CARPETA",
+        help="Activar Workmesh solo en estos proyectos Git y sus worktrees",
+    )
     p.add_argument("--dry-run", action="store_true")
     p.add_argument(
         "--linked-antigravity",
@@ -501,7 +525,7 @@ def main():
     try:
         print(
             json.dumps(
-                manage(args.action, args.clients, args.dry_run, args.linked_antigravity),
+                manage(args.action, args.clients, args.dry_run, args.linked_antigravity, args.project),
                 ensure_ascii=False,
                 indent=2,
             )

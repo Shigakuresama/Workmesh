@@ -77,6 +77,61 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(self.initial, {p: p.read_bytes() for p in self.initial})
         self.manage("uninstall")
 
+    def test_project_scope_ignores_every_other_repository(self):
+        work, other = self.home / "trabajo", self.home / "ajeno"
+        tree = self.home / "trabajo-arbol"
+        state = self.home / "statedir"
+
+        def git(folder, *args):
+            identity = ("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid")
+            subprocess.run(["git", *identity, *args], cwd=folder, env=self.env, check=True, capture_output=True)
+
+        for repo in (work, other):
+            repo.mkdir()
+            git(repo, "init", "-q", "-b", "main")
+            git(repo, "commit", "-q", "--allow-empty", "-m", "base")
+        git(work, "worktree", "add", "-q", "-b", "arbol", str(tree))
+
+        def start(folder):
+            event = {"session_id": "s", "cwd": str(folder), "hook_event_name": "SessionStart"}
+            p = subprocess.run(
+                [self.bin, "hook", "claude"],
+                input=json.dumps(event),
+                cwd=folder,
+                env=self.env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            return json.loads(p.stdout)
+
+        def status(folder):
+            return subprocess.run(
+                [self.bin, "status"], cwd=folder, env=self.env, check=False, capture_output=True, text=True
+            )
+
+        self.manage("install", "--project", str(self.home), good=False)
+        self.assertFalse(self.bin.exists())
+        self.manage("install", "--project", str(work))
+        self.assertEqual(start(other), {})
+        self.assertNotEqual(status(other).returncode, 0)
+        self.assertFalse(state.exists())
+        self.assertIn("Workmesh", json.dumps(start(work)))
+        self.assertIn("Workmesh", json.dumps(start(tree)))
+        self.assertEqual(status(work).returncode, 0)
+        self.assertEqual(len(list(state.glob("*/ledger.db"))), 1)
+
+        # An update keeps the limit unless it names another project.
+        self.manage("update")
+        self.assertEqual(json.loads(self.manage("status").stdout)["projects"], [str(work / ".git")])
+        self.assertEqual(start(other), {})
+        self.manage("update", "--project", str(other))
+        self.assertEqual(start(work), {})
+        self.assertIn("Workmesh", json.dumps(start(other)))
+        self.manage("uninstall")
+        for path, content in self.initial.items():
+            self.assertEqual(path.read_bytes(), content)
+
     def test_removes_only_own_entries_even_after_user_edit(self):
         self.manage("install")
         d = json.loads(self.claude.read_bytes())

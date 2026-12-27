@@ -359,6 +359,9 @@ def run(area, incoming=None, export=False):
         execute(root, [cmd, "/d", "/c", "mklink", "/J", "demo_link", r"..\outside"])
         require(read_file(root, "demo_link/sample.txt") is None, "Junction refusal")
         (root / "demo_link").rmdir()
+    setup("update", "--project", str(root))
+    require(event(clone, "claude", "scope", "SessionStart") == {}, "Other projects stay out")
+    require("Workmesh" in str(event(peer, "claude", "scope", "SessionStart")), "Scoped worktree")
     require(setup("uninstall")["state_preserved"], "State retention")
     require(
         [p.read_bytes() for p in paths] == before and not launcher.exists(),
@@ -380,6 +383,7 @@ def run(area, incoming=None, export=False):
         "clones": 2,
         "worktrees": 2,
         "relay": "match",
+        "project_scope": True,
         "incoming_checked": incoming is not None,
         "config_restored": True,
         "native_acl_and_junction": NATIVE,

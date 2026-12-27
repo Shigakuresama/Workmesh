@@ -171,8 +171,16 @@ def connect(path, fast):
         raise
 
 
+def permitted(repo):
+    """The launcher of a limited installation names the shared Git directories it may read."""
+    scope = os.environ.get("WORKMESH_PROJECTS")
+    return scope is None or os.path.normcase(repo.common) in map(os.path.normcase, json.loads(scope))
+
+
 class Store:
     def __init__(self, repo, fast=False):
+        if not permitted(repo):
+            raise ValueError("Workmesh is not enabled for this project")
         self.repo = repo
         # Incidental editor drafts may be reused within a live inquiry, never as durable facts.
         self.drafts = {}
