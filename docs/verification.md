@@ -8,15 +8,19 @@ Se simulan escrituras concurrentes durante la instalación, la imposibilidad de 
 
 ### Resultado de la revisión de 1.3.1
 
-El 27 de diciembre de 2026 se comprobó el código de `5ab03e2` en directorios temporales. El ZIP de fuentes contenía las 118 rutas de Git y su reconstrucción produjo las mismas seis sumas SHA-256.
+El 27 de diciembre de 2026 se comprobó el código de `ff0fe90` en directorios temporales. Las tres ejecuciones trataron los avisos de Python como errores. El ZIP de fuentes contenía las 118 rutas de Git y su reconstrucción produjo las mismas seis sumas SHA-256.
 
 | Entorno | Pruebas superadas | Tiempo de la suite |
 |---|---:|---:|
-| macOS arm64, Python 3.15.2, desde el ZIP | 403 | 100,424 s |
-| macOS arm64, Python 3.9.6, desde el ZIP | 403 | 128,454 s |
-| Linux, Python 3.13.18, desde Git en un contenedor sin red y sin privilegios | 403 | 68,963 s |
+| macOS arm64, Python 3.15.2, desde el ZIP | 417 | 110,206 s |
+| macOS arm64, Python 3.9.6, desde el ZIP | 417 | 121,960 s |
+| Linux, Python 3.13.18, desde Git en un contenedor sin red y sin privilegios | 417 | 77,593 s |
 
-Tras esos ensayos se reprodujo otro caso en el que las dos terminales se habían reutilizado para tareas nuevas. En `ea996b4`, al sustituir el último plan original se libera la consulta y se conserva el buzón. Pasaron las 79 pruebas relacionadas con coordinación, decisiones, origen y continuidad en macOS con Python 3.15.2. Las 13 del ciclo de decisiones, incluido el caso nuevo, también pasaron en Linux con 3.13.18 y en macOS con 3.9.6.
+**Reanudación.** En la primera revisión, sustituir todos los planes resolvía una objeción, pero también la borraba al volver de una pausa. Ahora se distingue la tarea de la vigencia de la evidencia. Se verificó que la objeción sigue visible al reanudar las dos terminales, también cuando la sesión que preguntó ya terminó y otras dos retoman sus planes. Al sustituir el último plan original se libera la consulta y se conservan ambos buzones. En una prueba entre versiones, dos procesos con el mismo cliente cerraron y reabrieron sus sesiones en paralelo. Una objeción anterior a la actualización siguió vigente.
+
+**Inspección antes de retirar código.** Tanto la CLI como MCP rechazaron inspeccionar una carpeta completa. Sobre un archivo de esa carpeta, MCP sí identificó a la sesión que había declarado el directorio. Se probaron por separado carpetas eliminadas con archivos pendientes en Git, directorios de nombre parecido y una copia local de un documento que se había retirado del índice.
+
+**Evidencia de edición.** Dos notificaciones sobre la misma versión de un archivo son insuficientes para atribuir un cambio concurrente. Se comprobaron versiones distintas, cambios de revisión con HEAD separado y un commit en un historial paralelo. Un commit de una línea de trabajo ajena a la revisión de partida ya no da por resuelta la edición local.
 
 **Continuidad y trabajo ajeno.** Las pruebas reproducen objeciones tras guardar, hacer commit o cerrar la sesión que preguntó. Una sesión nueva recibe el estado del desacuerdo sin el texto de la respuesta anterior. También se cubren preguntas sobre cambios sucesivos en una misma API, una sesión inactiva, un archivo pendiente de commit tras cerrar la sesión y ediciones grandes que solo admiten comprobación de huella. La prueba de contención completó 4.000 aperturas con ocho escritores, sin errores y con la integridad de SQLite confirmada.
 
@@ -24,7 +28,16 @@ Tras esos ensayos se reprodujo otro caso en el que las dos terminales se habían
 
 **Importaciones.** En el piloto `83187486f9ac`, el filtro corregido admitió 92 rutas más de 11.526 versionadas. El índice ampliado cubrió 5.953 de 5.957 fuentes elegibles. En el [mismo contraste con TypeScript 5.9.3](#reproducción), cada consulta selectiva partió de una caché vacía. En el orden de los cuatro módulos de la prueba se examinaron 390, 431, 208 y 192 fuentes. Tanto la consulta selectiva como la ampliada encontraron las 453 relaciones confirmadas por el compilador (209, 205, 12 y 27) en 620 archivos candidatos legibles. Quedó un candidato sin leer y 13 relaciones adicionales fuera del criterio literal. La cifra mide esta muestra. Los alias sin resolver y los consumidores dinámicos requieren revisión. En otro ensayo, al retirar una exportación, el compilador y Workmesh señalaron los mismos dos consumidores. Tras restaurarla quedaron cero errores.
 
-**Coste de los avisos.** Con [bench_notices.py](../tools/bench_notices.py), Python 3.15.2 y 24 rondas alternando el orden de las versiones, la mediana de un evento previo a editar una ruta nueva fue de 116,80 ms en 1.3.0 y 115,50 ms en 1.3.1. En una ruta compartida fue de 104,96 y 105,62 ms. Cada versión mostró un aviso por la coincidencia repetida y ninguno para las rutas independientes. Las diferencias son pequeñas respecto a la variación observada. Estas mediciones incluyen el arranque de Python y Git. No miden el tiempo de respuesta del modelo.
+**Coste de los avisos.** Con [bench_notices.py](../tools/bench_notices.py), Python 3.15.2 y 24 rondas alternando el orden de las versiones, la mediana de un evento previo a editar una ruta nueva fue de 111,42 ms en 1.3.0 y 114,50 ms en 1.3.1. En una ruta compartida fue de 100,35 y 102,93 ms. Cada versión mostró un aviso por la coincidencia repetida y ninguno para las rutas independientes. Las diferencias son pequeñas respecto a la variación observada. Estas mediciones incluyen el arranque de Python y Git. No miden el tiempo de respuesta del modelo.
+
+**Coste en Git.** Se compararon dos perfiles temporales de macOS con Git 2.56.1. Uno tenía Workmesh 1.3.1 instalado y un plan activo sobre el archivo, el otro estaba vacío. En cada repositorio se cambió una línea, se preparó el archivo, se hizo commit en la rama de edición y se integró en `main` con `git merge --ff-only`. Se alternó el orden entre perfiles y se descartaron dos rondas iniciales. Se midió solo el proceso de Git indicado, sin ejecución del cliente de IA. Ambos repositorios terminaron limpios con los 43 commits esperados.
+
+| Operación, 40 muestras por perfil | Mediana sin / con | Percentil 95 sin / con |
+|---|---:|---:|
+| Commit | 15,971 / 15,862 ms | 17,071 / 16,973 ms |
+| Merge de avance rápido | 15,587 / 15,477 ms | 18,419 / 16,410 ms |
+
+La diferencia de medianas fue inferior a 0,12 ms. La variación de la medición impide concluir que Git se haya acelerado. Este ensayo local no mide la espera de CI ni la resolución de conflictos.
 
 **Clientes y portabilidad.** Claude Code entregó el aviso de contrato y la orientación al iniciar una sesión temporal. Su complemento nativo conectó ocho herramientas. Codex descubrió cinco hooks y ocho herramientas nativas. En un perfil nuevo, los hooks requieren confianza. Antigravity validó el paquete y permitió instalarlo y retirarlo. El perfil aislado inició ACP, pero `session/new` devolvió `-32000` sin credenciales. El ensayo portátil intercambió una referencia sintética de macOS a Linux y de vuelta. En ambos sistemas comprobó la limpieza de los recursos temporales. El kit de Windows contenía el mismo programa, sus instrucciones y la huella correcta. `--require-windows` rechazó macOS. La [prueba en Windows nativo](windows.md) sigue pendiente.
 
