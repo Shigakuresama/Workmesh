@@ -141,6 +141,70 @@ class StateTest(Project):
         self.commit(root)
         self.assertEqual(first, actor_id(Repo(root), "codex", "one"))
 
+    def test_two_detached_rebases_do_not_reopen_a_contested_contract(self):
+        from workmesh.service import discuss, feedback, publish
+
+        roots = [self.tmp / name for name in ("server", "app")]
+        actors = []
+        for idx, root in enumerate(roots):
+            git(self.root, "worktree", "add", "--detach", "-q", str(root))
+            put(root, root.name + ".ts", "export const x = 1")
+            self.commit(root)
+            with closing(Store(Repo(root))) as db:
+                plan = {"provide": {"orders": "v2"}} if idx == 0 else {"use": {"orders": "v1"}}
+                actors.append(publish(db, "codex", "worker", **plan)["id"])
+        with closing(Store(Repo(roots[0]))) as db:
+            case = feedback(db, actors[0])[0]["case"]
+            self.assertEqual(discuss(db, actors[0], case)["next"], "ask")
+            discuss(db, actors[0], case, "Retire v1")
+        with closing(Store(Repo(roots[1]))) as db:
+            discuss(db, actors[1], case, concern="Still used by mobile")
+        put(self.root, "other.ts", "export const other = true")
+        self.commit(self.root)
+        for root, who in zip(roots, actors):
+            git(root, "rebase", "-q", "main")
+            self.assertEqual(actor_id(Repo(root), "codex", "worker"), who)
+        with closing(Store(Repo(roots[1]))) as db:
+            item = feedback(db, actors[1])[0]
+            self.assertEqual(item["next"], "contested")
+            self.assertEqual(discuss(db, actors[1], item["case"])["next"], "contested")
+
+    def test_unregistered_detached_worktree_still_reports_its_local_edits(self):
+        from workmesh.snapshot import snapshot
+
+        other = self.tmp / "unregistered"
+        git(self.root, "worktree", "add", "--detach", "-q", str(other))
+        put(other, "common.ts", "export const pending = true")
+        with closing(Store(Repo(self.root))) as db:
+            state = snapshot(db, quick=True)
+        self.assertFalse(state["partial"])
+        local = next(n for n in state["nodes"] if n["kind"] == "local")
+        self.assertEqual(local["tree"], Repo(other).tid)
+        self.assertIn("common.ts", local["files"])
+        self.assertEqual(local["attribution"], "unknown")
+
+    def test_slow_detached_lookup_marks_status_incomplete(self):
+        from workmesh.git import GitError
+        from workmesh.git import git as run
+        from workmesh.service import report
+
+        git(self.root, "switch", "--detach", "-q")
+        with closing(Store(Repo(self.root))) as db:
+            before = actor_id(db.repo, "codex", "one")
+            db.update(before, "codex", title="Retain customer draft")
+        put(self.root, "next.ts", "export const changed=true")
+        self.commit(self.root)
+
+        def slow(root, *args, **kwargs):
+            if args[:2] == ("log", "-g"):
+                raise GitError("timeout")
+            return run(root, *args, **kwargs)
+
+        with patch("workmesh.git.git", side_effect=slow), closing(Store(Repo(self.root))) as db:
+            self.assertTrue(report(db, quick=True)["partial"])
+        with closing(Store(Repo(self.root))) as db:
+            self.assertEqual(db.own(before)["title"], "Retain customer draft")
+
     def test_send_to_a_different_worktree_checks_its_current_branch(self):
         other = self.tree()
         with closing(Store(Repo(other))) as db:

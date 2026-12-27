@@ -41,6 +41,29 @@ def call(name, **args):
 
 
 class MCPTest(Project):
+    def test_redeclaring_a_closed_plan_reactivates_only_ended_sessions(self):
+        from test_hooks import event
+
+        from workmesh.hook import handle
+
+        handle("codex", event(self.root, "codex", "ended", "SessionStart"))
+        actor = invoke(self.root, init() + [call("status")])[-1]["result"]["structuredContent"][
+            "sessions"
+        ][0]["id"]
+        handle("codex", event(self.root, "codex", "ended", "SessionEnd"))
+        msgs = [
+            call("plan", actor=actor, title="Resume draft"),
+            call("plan", actor=actor, status="blocked"),
+            call("plan", actor=actor, title="Keep waiting"),
+            call("plan", actor=actor, status="done"),
+            call("plan", actor=actor, paths=["common.ts"]),
+        ]
+        replies = invoke(self.root, init() + msgs)[1:]
+        self.assertEqual(
+            [r["result"]["structuredContent"]["status"] for r in replies],
+            ["active", "blocked", "blocked", "done", "done"],
+        )
+
     def test_status_preserves_observed_edits_plans_and_changed_sources(self):
         from test_hooks import event
 

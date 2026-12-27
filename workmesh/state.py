@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import __version__
+from .git import DETACHED
 from .origins import source as input_source
 from .privacy import allowed_name, digest, encode, public_note, read_file
 from .rules import record_stamp, rules, verify_source
@@ -178,6 +179,13 @@ class Store:
         self.path = private_dir(private_dir(home()) / repo.key) / "ledger.db"
         self.db = connect(self.path, fast)
         try:
+            if any(row["branch"] == DETACHED for row in repo.worktrees):
+                repo.identify_peers(
+                    r[0]
+                    for r in self.db.execute(
+                        "SELECT DISTINCT tree FROM sessions WHERE branch GLOB ?", (DETACHED + " *",)
+                    )
+                )
             self.config = self.cached("config") or {}
             if self.config.get("base") and self.config["base"] != repo.base:
                 repo.set_base(self.config["base"], tolerate_missing=True)
@@ -507,7 +515,7 @@ class Store:
             state = status or prior.get("status", "active")
             if event == "SessionEnd" and state not in FINAL:
                 state = "ended"
-            elif event and state == "ended":
+            elif state == "ended" and (event or (title is not None and status is None)):
                 state = "active"
             text = title if title is not None else prior.get("title", "")
             extra = {**json.loads(prior.get("details", "{}")), **(details or {})}

@@ -136,9 +136,16 @@ def _guard(db, who, deletes, files):
                 and 0 <= now - row["edited_at"] <= db.ttl
                 and meta.get("differs_from_head")
                 and meta.get("stamp") == current
-                and path in db.repo.dirty(paths=[path], timeout=0.3)
-                and current_stamp(db.repo.root, path) == current
             ):
+                try:
+                    if path not in db.repo.dirty(paths=[path], timeout=0.3):
+                        continue
+                except GitError:
+                    # Missing proof cannot justify denying the operation. Keep
+                    # the ordinary overlap warning in the hook response.
+                    return None
+                if current_stamp(db.repo.root, path) != current:
+                    continue
                 return {
                     "hookSpecificOutput": {
                         "hookEventName": "PreToolUse",
@@ -259,6 +266,8 @@ def _messages(db, who, event, own, changed, pending, deletes, latest_input=None,
                 and old.get("index_stamp") == tree["index_stamp"]
             ):
                 observed.append(n)
+    if any(tree.get("context_unknown") for tree in repo.worktrees) and due("detached-unverified"):
+        lines.append("Detached session history is incomplete. Recheck active plans before editing.")
     if repo.base_unavailable:
         if due("base-unavailable", 86400):
             lines.append("base-unavailable: check the local base setting via workmesh config.")

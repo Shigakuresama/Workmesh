@@ -9,6 +9,14 @@ from workmesh.state import Store
 
 
 class ImpactTest(Project):
+    def test_impact_does_not_report_a_directory_as_one_file(self):
+        put(self.root, "lib/order.ts", "export const id = 1")
+        put(self.root, "order.test.ts", "import { id } from './lib/order'")
+        with closing(Store(Repo(self.root))) as db:
+            with self.assertRaisesRegex(ValueError, "directory"):
+                impact(db, ["lib"], deep=True)
+            self.assertIn("order.test.ts", impact(db, ["lib/order.ts"], deep=True)["tests"])
+
     def test_directory_inspection_cannot_report_clean_and_files_include_directory_plans(self):
         put(self.root, "lib/part.ts", "export const pending = 1")
         put(self.root, "library/other.ts", "export const independent = 1")
@@ -31,6 +39,8 @@ class ImpactTest(Project):
         with closing(Store(Repo(self.root))) as db:
             with self.assertRaisesRegex(ValueError, "directory"):
                 inspect_removal(db, "lib")
+            with self.assertRaisesRegex(ValueError, "directory"):
+                impact(db, ["lib"])
             self.assertEqual(inspect_removal(db, "lib/part.ts")["uncommitted"], " D")
 
     def test_inspect_preserves_an_ended_sessions_uncommitted_work(self):

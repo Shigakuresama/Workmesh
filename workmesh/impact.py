@@ -233,6 +233,12 @@ def _existing_findings(path, change, candidates, graph):
             }
 
 
+def _require_files(db, names, changes=()):
+    for name in names:
+        if (db.repo.root / name).is_dir() or any(p.startswith(name + "/") for p in changes):
+            raise ValueError("Choose individual files inside the directory.")
+
+
 def impact(db, paths, *, deep=False):
     # Automatic discovery can include thousands of files. Classify all visible
     # paths but concentrate detailed analysis on the highest-risk changes.
@@ -243,6 +249,9 @@ def impact(db, paths, *, deep=False):
         names = paths_in(db, candidates, strict=False)
     else:
         all_names = names = paths_in(db, paths)
+        # A deleted directory can still have tracked children pending in Git.
+        missing = [p for p in names if not (db.repo.root / p).exists()]
+        _require_files(db, names, db.repo.dirty(paths=missing) if missing else ())
     kinds = {classify(p) for p in all_names}
     partial = len(names) != len(all_names)
     indexed = 0
@@ -374,8 +383,7 @@ def impact(db, paths, *, deep=False):
 
 def inspect_removal(db, name, symbol=None, *, deep=False):
     (name,) = paths_in(db, [name])
-    if (db.repo.root / name).is_dir():
-        raise ValueError("Choose an individual file inside this directory to inspect.")
+    _require_files(db, [name])
     if symbol and not re.fullmatch(r"[\w$]{1,80}", symbol):
         raise ValueError("Use a single identifier")
     view = index_project(db, [name], deep=deep)
@@ -418,8 +426,7 @@ def inspect_removal(db, name, symbol=None, *, deep=False):
     # directly, including changes left behind by an interrupted session.
     try:
         changes = db.repo.dirty(paths=[name])
-        if any(p.startswith(name + "/") for p in changes):
-            raise ValueError("Choose an individual file inside this directory to inspect.")
+        _require_files(db, [name], changes)
         dirty = changes.get(name)
     except GitError:
         dirty = None

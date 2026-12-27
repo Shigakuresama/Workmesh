@@ -162,6 +162,47 @@ class HookTest(Project):
             "source-changed", str(handle("codex", event(self.root, "codex", "a", "PreToolUse", name)))
         )
 
+    def test_detached_worktrees_without_sessions_cost_no_extra_reflog_queries(self):
+        from workmesh.git import git as run
+
+        peers = [self.tmp / ("peer" + str(i)) for i in range(4)]
+        for peer in peers:
+            git(self.root, "worktree", "add", "--detach", "-q", str(peer))
+        handle("claude", event(peers[0], "claude", "peer", path="common.ts"))
+        with patch("workmesh.git.git", wraps=run) as spy:
+            reply = handle("codex", event(self.root, "codex", "local", "PreToolUse", "common.ts"))
+        self.assertIn("same-path", str(reply))
+        self.assertEqual(
+            [c.args[0] for c in spy.call_args_list if c.args[1:3] == ("log", "-g")], [peers[0]]
+        )
+
+    def test_guard_preserves_large_edits_without_indexing_their_content(self):
+        self.db.configure({"guard": True})
+        put(self.root, "big.ts", " " * (MAX_FILE + 1))
+        self.commit(self.root)
+        req = event(self.root, "codex", "y", "PreToolUse", "big.ts", delete=True)
+        handle("claude", event(self.root, "claude", "x", path="big.ts"))
+        self.assertNotIn("permissionDecision", str(handle("codex", req)))
+        put(self.root, "big.ts", " " * MAX_FILE + "x")
+        handle("claude", event(self.root, "claude", "x", path="big.ts"))
+        self.assertIn("deny", str(handle("codex", req)))
+        meta = self.db.touches(actor_id(self.db.repo, "claude", "x"))["big.ts"]["meta"]
+        self.assertTrue(meta["partial"])
+        self.assertNotIn("exports", meta)
+
+    def test_delete_check_timeout_preserves_the_peer_warning(self):
+        from workmesh.git import GitError
+
+        self.db.configure({"guard": True})
+        put(self.root, "common.ts", "export const active = 1")
+        handle("claude", event(self.root, "claude", "x", path="common.ts"))
+        req = event(self.root, "codex", "y", "PreToolUse", "common.ts", delete=True)
+        with patch.object(Repo, "dirty", side_effect=GitError("timeout")):
+            reply = handle("codex", req)
+        self.assertNotIn("permissionDecision", str(reply))
+        self.assertIn("delete-in-progress", str(reply))
+        self.assertIn("systemMessage", reply)
+
     def test_guard_does_not_block_on_a_no_op_post_event(self):
         self.db.configure({"guard": True})
         handle("claude", event(self.root, "claude", "x", path="common.ts"))

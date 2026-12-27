@@ -168,13 +168,14 @@ def git(root, *args, data=None, accept=(0,), timeout=2, limit=4 << 20):
 DETACHED = "@detached HEAD"  # Cannot collide with a Git branch (contains a space).
 
 
-def _detached_context(root, head):
+def _detached_context(row):
     """Retain a detached task across commits, never identify it by worktree alone."""
     try:
         # Git filters the reflog locally. Only request a commit ID, never
         # reflog messages, people or the name of the previous branch.
+        # Replaying a detached task on a new base does not start another task.
         anchor = git(
-            root,
+            row["root"],
             "log",
             "-g",
             "-1",
@@ -182,7 +183,7 @@ def _detached_context(root, head):
             "--no-show-signature",
             "--no-notes",
             "--extended-regexp",
-            r"--grep-reflog=^(checkout:|reset:|rebase \(start\):|worktree:|$)",
+            r"--grep-reflog=^(checkout:|reset:|worktree:|$)",
             "HEAD",
             timeout=0.3,
             limit=128,
@@ -190,8 +191,11 @@ def _detached_context(root, head):
     except GitError:
         anchor = b""
     # Without a trustworthy boundary, isolate each revision as in 1.3.0.
-    oid = anchor.decode("ascii") if re.fullmatch(rb"[0-9a-f]{40,64}", anchor) else head
-    return DETACHED + " " + oid[:16]
+    if re.fullmatch(rb"[0-9a-f]{40,64}", anchor):
+        row["branch"] = DETACHED + " " + anchor.decode("ascii")[:16]
+    else:
+        row["context_unknown"] = True
+        row["branch"] = DETACHED + " ?" + row["head"][:16]
 
 
 def parse_records(data: bytes) -> list:
@@ -260,6 +264,7 @@ class Repo:
         self.root, self.common, self.gitdir = (Path(v).resolve(strict=True) for v in values)
         s = self.common.stat()
         self.key = digest("workmesh1", self.common, s.st_dev, s.st_ino)[:32]
+        self._session_trees = set()
         self.worktrees = self.records()
         current = next((w for w in self.worktrees if w["root"] == self.root), None)
         if current is None:
@@ -267,6 +272,13 @@ class Repo:
         self.tid = current["id"]
         self.head, self.branch = current["head"], current["branch"]
         self.set_base(base)
+
+    def identify_peers(self, trees):
+        """Resolve only detached peers with ledger entries, including on recheck."""
+        self._session_trees.update(trees)
+        for row in self.worktrees:
+            if row["branch"] == DETACHED and row["id"] in self._session_trees:
+                _detached_context(row)
 
     def records(self):
         records = []
@@ -295,9 +307,9 @@ class Repo:
                 elif dot != self.common:
                     continue
                 st = dot.stat()
-                if row["branch"] == DETACHED:
-                    row["branch"] = _detached_context(root, row["head"])
                 row["id"] = digest(self.key, root, st.st_ino, getattr(st, "st_birthtime", 0))[:16]
+                if row["branch"] == DETACHED and (root == self.root or row["id"] in self._session_trees):
+                    _detached_context(row)
                 row["index_stamp"] = _index_stamp(pointer)
                 records.append(row)
             except (OSError, UnicodeError, RuntimeError):

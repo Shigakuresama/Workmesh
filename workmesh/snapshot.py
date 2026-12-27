@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from .git import GitError, Repo
+from .git import DETACHED, GitError, Repo
 from .privacy import MAX_FILE, MAX_WATCHED, digest, encode, read_file, safe_path
 from .signals import analyse, delta, supported
 from .state import PARSER_VERSION
@@ -46,7 +46,13 @@ def describe(db, paths, mode="edit"):
     before = repo.blobs(
         baseline, [p for p in allowed if supported(p) or (not external and baseline == repo.head)]
     )
-    at_head = before if baseline == repo.head or external else repo.blobs(repo.head, allowed)
+    at_head = before if baseline == repo.head else {}
+    if not external:
+        # Larger tracked files still have a bounded content witness. Never
+        # pass those extra bytes to the semantic parser or its cache.
+        missing = [name for name in allowed if name not in at_head]
+        if missing:
+            at_head = {**at_head, **repo.blobs(repo.head, missing, limit=MAX_WATCHED)}
     for name in allowed:
         raw = read_file(repo.root, name, limit=MAX_WATCHED)
         previous = features(db, name, before.get(name))
@@ -112,14 +118,17 @@ def _read_tree(db, row, quick):
         repo.key != db.repo.key
         or repo.tid != row["id"]
         or repo.head != row["head"]
-        or repo.branch != row["branch"]
+        or (
+            repo.branch != row["branch"]
+            and not (row["branch"] == DETACHED and repo.branch.startswith(DETACHED + " "))
+        )
     ):
         raise GitError("Worktree moved during discovery")
     cap = QUICK_FILES if quick else DEEP_FILES
     dirty = repo.dirty(timeout=0.65 if quick else 2)
     paths = [p for p in dirty if db.visible(p) and safe_path(repo.root, p)]
     paths.sort(key=lambda p: not supported(p))
-    partial = len(paths) > cap
+    partial = len(paths) > cap or row.get("context_unknown", False)
     paths = paths[:cap]
     code = [p for p in paths if supported(p)]
     old = repo.blobs((repo.fork() or repo.head) if code else "", code)
