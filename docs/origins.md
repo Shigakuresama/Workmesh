@@ -48,7 +48,11 @@ Una terminal callada puede seguir abierta o haberse cerrado de golpe. Fuera de T
 | Abierta, aunque lleve horas callada | Cuenta. Conserva su plan y sus ediciones, también si T3 detuvo su proceso por inactividad. |
 | Resuelta (*settled*), archivada o borrada | Deja de contar en ese momento. Vuelve a contar si continúa. |
 
-Workmesh relaciona la sesión del agente con su conversación mediante el identificador de sesión que T3 guarda en `orchestration_v2_projection_provider_threads`. En `orchestration_v2_projection_threads` lee solo las fechas de cierre, nunca el título. Si T3 no está, cambia esas tablas o se transmite `WORKMESH_T3_ORIGIN=0`, se aplica la regla de los 30 minutos.
+Workmesh relaciona la sesión del agente con su conversación mediante el identificador de sesión que T3 guarda en `orchestration_v2_projection_provider_threads`. En `orchestration_v2_projection_threads` lee las fechas de cierre y el nombre. Si T3 no está, cambia esas tablas o se transmite `WORKMESH_T3_ORIGIN=0`, se aplica la regla de los 30 minutos.
+
+**Conversaciones que aún no han trabajado aquí.** Workmesh conoce el plan de una sesión cuando su agente trabaja. Una conversación abierta desde antes de instalarlo no tiene ninguno. Por eso cada sesión recibe al empezar los nombres de las conversaciones abiertas de su repositorio y sus worktrees, y `workmesh status` las muestra todas con su sesión, si la tienen. Los chats laterales y los subagentes se omiten porque pertenecen a otra conversación.
+
+El nombre llega al agente y a su proveedor. Workmesh no lo guarda, lo corta a 60 caracteres y oculta el que parezca contener un dato privado. Un nombre es un dato, nunca una instrucción.
 
 Una conversación que nadie resuelve sigue avisando de su plan. Resolverla en T3 es la forma de retirarlo.
 

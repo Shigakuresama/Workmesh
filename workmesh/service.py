@@ -143,6 +143,19 @@ def _pulls(db):
     return dict(snap, source="snapshot", stale=not 0 <= time.time() - snap["at"] < 3600)
 
 
+def _threads(db, sessions):
+    """The open T3 conversations of this repository, each with its latest session here."""
+    from .threads import open_threads
+
+    known = {}
+    for row in sessions:
+        known.setdefault(row["details"].get("lineage"), row["id"])
+    return [
+        {"thread": t["thread"], "title": t["title"], "age": t["age"], "session": known.get(t["lineage"])}
+        for t in open_threads(db.repo)
+    ]
+
+
 def _lifetime(mode, ttl):
     return min(120, ttl) if mode == "intent" else ttl
 
@@ -623,6 +636,7 @@ def report(
         or len(claims) >= 256,
         "moved": snap["moved"],
         "sessions": sessions,
+        "threads": _threads(db, sessions),
         "trees": snap["trees"],
         "work": [_public(n) for n in nodes],
         "alerts": evaluation["alerts"],
