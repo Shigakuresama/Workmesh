@@ -231,6 +231,37 @@ class CoordinationTest(Project):
         self.assertFalse(feedback(self.db, b))
         self.assertFalse(self.db.inbox(a))
 
+    def test_existing_directory_plan_warns_on_descendants_only_without_a_lock(self):
+        put(self.root, "src/pay/nested/one.ts", "export const x = 1")
+        a = publish(self.db, "codex", "west", paths=["src/pay"])["id"]
+        publish(self.db, "codex", "east", paths=["src/payment/another.ts"])
+        self.assertFalse(feedback(self.db, a))
+        result = self.hook("east", "PreToolUse", "src/pay/nested/one.ts")
+        self.assertIn("directory-overlap", str(result))
+        self.assertNotIn("permissionDecision", str(result))
+        self.assertIn("carpeta", result["systemMessage"])
+        publish(self.db, "codex", "east", paths=["src/pay/nested/two.ts"])
+        matches = [f for f in feedback(self.db, a) if f["code"] == "directory-overlap"]
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0]["next"], "inform")
+        self.assertNotIn("case", matches[0])
+        self.assertNotIn("systemMessage", self.hook("east", "PreToolUse", "src/pay/nested/two.ts"))
+
+    def test_foreign_changes_survive_branch_intro_and_multiple_peer_notices(self):
+        self.hook("west", "SessionStart")
+        put(self.root, "common.ts", "export const foreign = 1")
+        git(self.root, "switch", "-qc", "another")
+        with closing(Store(Repo(self.root))) as db:
+            for peer in ("first", "second", "third"):
+                publish(db, "codex", peer, paths=["common.ts"])
+        reply = self.hook("west", "PreToolUse", "common.ts")
+        context = reply["hookSpecificOutput"]["additionalContext"]
+        self.assertLessEqual(len(context), 1050)
+        self.assertIn("same-file", context)
+        self.assertIn("source-changed", context)
+        self.assertIn("unknown", context)
+        self.assertNotIn("source-changed", str(self.hook("west", "PreToolUse", "common.ts")))
+
     def test_changed_file_invalidates_question_without_spamming(self):
         a = publish(self.db, "codex", "west", paths=["common.ts"])["id"]
         b = publish(self.db, "codex", "east", paths=["common.ts"])["id"]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+from bisect import bisect_left
 from collections import defaultdict, deque
 from itertools import chain, combinations, product
 
@@ -64,6 +65,7 @@ POLICY = {
     "unattributed-change": ("medium", "Releer el cambio local sin autor confirmado antes de editar"),
     "same-file": ("high", "Releer y delimitar los fragmentos que editará cada sesión"),
     "same-path": ("medium", "Comparar las dos versiones del archivo"),
+    "directory-overlap": ("info", "Comprobar el alcance del plan para la carpeta y seguir en paralelo"),
     "contract-recheck": ("medium", "La revisión de origen cambió. Verificar la versión declarada"),
     "contract-mismatch": ("high", "Acordar una versión compatible y probar el consumidor"),
     "decision-mismatch": ("high", "Resolver las decisiones contradictorias con la fuente vigente"),
@@ -301,7 +303,24 @@ def compare(a, b, graph=None, *, paths_cache=None, budget=2400, stats=None):
             }
         )
 
+    if a["kind"] == b["kind"] == "session":
+        # A declared folder is a hint, never ownership of its contents. Find
+        # one example per scope using the paths already reported by each peer.
+        for source, other in ((a, b), (b, a)):
+            candidates = None
+            for folder, entry in source["files"].items():
+                if entry["mode"] != "plan" or not entry["meta"].get("directory"):
+                    continue
+                if candidates is None:
+                    candidates = sorted(p for p, f in other["files"].items() if f["mode"] != "committed")
+                pos = bisect_left(candidates, folder + "/")
+                if pos < len(candidates) and candidates[pos].startswith(folder + "/"):
+                    hit("directory-overlap", folder, [folder, candidates[pos]])
     for p in sorted(a["files"].keys() & b["files"].keys()):
+        if any(n["files"][p]["meta"].get("directory") for n in (a, b)):
+            if a["kind"] == b["kind"] == "session":
+                hit("directory-overlap", p, [p])
+            continue
         modes = {a["files"][p]["mode"], b["files"][p]["mode"]}
         same = a.get("tree") == b.get("tree") and a.get("tree")
         if same and "committed" in modes:

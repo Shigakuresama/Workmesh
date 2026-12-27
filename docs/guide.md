@@ -65,6 +65,8 @@ La CLI muestra junto a cada ruta si existe un plan, una edición prevista, una e
 
 `api-field-removed` y `api-route-removed` señalan posibles roturas. `signature`, `shared-type`, `export-removed` e `indirect-consumer` orientan la revisión de consumidores. `schema-review` distingue una revisión general de `schema-consumer`, que requiere una operación potencialmente incompatible. `dependency-divergence` identifica versiones distintas y `architecture` una dependencia que otro plan declaró evitar. Un aviso no equivale a un diagnóstico definitivo.
 
+Al declarar una carpeta existente, Workmesh avisa una vez si otra sesión trabaja dentro de ella. No recorre su contenido ni reserva los archivos. Si recibe una ruta directa por enlace simbólico antes de editar, en Codex y Claude puede indicar `path-unverified`. Comprueba el destino y los cambios pendientes por separado. La ruta enlazada queda fuera del análisis y del control de borrado.
+
 ## Cómo ampliar el análisis
 
 1. Empieza con `workmesh impact lib/orders.ts`. La consulta da prioridad al archivo, los cambios en curso, las importaciones candidatas y las pruebas cercanas. Los recuentos incluyen lo observado antes de limitar las listas de ejemplos. Una búsqueda textual permite elegir qué leer primero. El grafo y las reglas de contrato determinan si hay relación.

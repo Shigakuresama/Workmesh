@@ -6,7 +6,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from .git import GitError, Repo
-from .privacy import digest, encode, read_file, safe_path
+from .privacy import MAX_FILE, MAX_WATCHED, digest, encode, read_file, safe_path
 from .signals import analyse, delta, supported
 from .state import PARSER_VERSION
 
@@ -45,9 +45,15 @@ def describe(db, paths, mode="edit"):
     baseline = "" if external else (repo.fork() or repo.head)
     before = repo.blobs(baseline, [p for p in allowed if supported(p)])
     for name in allowed:
-        raw = read_file(repo.root, name)
+        raw = read_file(repo.root, name, limit=MAX_WATCHED)
         previous = features(db, name, before.get(name))
-        if (raw is None and (repo.root / name).exists()) or (supported(name) and name not in before):
+        if raw is None and (repo.root / name).exists():
+            meta = {"partial": True}
+            if mode == "plan" and (repo.root / name).is_dir():
+                meta["directory"] = True
+            files[name] = (mode, meta)
+            continue
+        if (raw is not None and len(raw) > MAX_FILE) or (supported(name) and name not in before):
             meta = {"partial": True}
         elif external:
             # Reading dependencies of a planned file gives context, never authorship.
@@ -70,10 +76,9 @@ def describe(db, paths, mode="edit"):
                 )
                 if k in view
             }
-            meta["read_stamp"] = digest(raw) if raw is not None else "missing"
         else:
             meta = delta(features(db, name, raw, durable=False), previous)
-            meta["stamp"] = digest(raw) if raw is not None else "missing"
+        meta["read_stamp" if external else "stamp"] = digest(raw) if raw is not None else "missing"
         files[name] = (mode, meta)
     return files
 

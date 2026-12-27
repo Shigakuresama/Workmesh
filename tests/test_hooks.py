@@ -7,6 +7,7 @@ from support import ROOT, Project, git, put
 
 from workmesh.git import Repo
 from workmesh.hook import handle
+from workmesh.privacy import MAX_FILE, read_file
 from workmesh.snapshot import snapshot
 from workmesh.state import Store, actor_id
 
@@ -110,6 +111,56 @@ class HookTest(Project):
         self.assertNotIn("api-consumer", json.dumps(handle("antigravity", req)))
         other = event(peer, "claude", "one", "UserPromptSubmit")
         self.assertIn("api-consumer", json.dumps(handle("claude", other)))
+
+    def test_guard_recognizes_an_in_tree_parent_path_without_following_links(self):
+        self.db.configure({"guard": True})
+        folder = self.root / "inside"
+        folder.mkdir()
+        put(self.root, "common.ts", "export const draft = 1")
+        handle("claude", event(self.root, "claude", "x", path="common.ts"))
+        for path in ("../common.ts", str(folder / "../common.ts")):
+            reply = handle("codex", event(folder, "codex", "y", "PreToolUse", path, True))
+            self.assertEqual(reply.get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
+        (self.root / "link").symlink_to(self.tmp, target_is_directory=True)
+        for path in (
+            "../common.ts",
+            "link/../common.ts",
+            "missing/../common.ts",
+            "common.ts/../common.ts",
+        ):
+            reply = handle("codex", event(self.root, "codex", "z", "PreToolUse", path, True))
+            self.assertNotIn("permissionDecision", str(reply), path)
+        self.assertFalse(self.db.touches(actor_id(self.db.repo, "codex", "z")))
+
+    def test_inaccessible_link_gets_only_a_bounded_warning_with_no_target_read(self):
+        target = put(self.home, "outside.ts", "export const neverShareThis = 123")
+        (self.root / "alias.ts").symlink_to(target)
+        request = event(self.root, "codex", "a", "PreToolUse", "alias.ts", True)
+        reply = handle("codex", request)
+        self.assertIn("path-unverified", str(reply))
+        for unsafe in ("permissionDecision", "alias.ts", "outside.ts", "neverShareThis"):
+            self.assertNotIn(unsafe, str(reply))
+        self.assertNotIn("path-unverified", str(handle("codex", request)))
+        self.assertFalse(self.db.touches(actor_id(self.db.repo, "codex", "a")))
+        private = event(self.root, "codex", "b", "PreToolUse", ".env")
+        self.assertFalse(handle("codex", private))
+
+    def test_watched_large_sources_get_change_notices_without_semantic_extraction(self):
+        name = "translations.ts"
+        put(self.root, name, "export const alpha = 1" + " " * MAX_FILE)
+        handle("codex", event(self.root, "codex", "a", path=name))
+        self.assertIsNone(read_file(self.root, name))
+        meta = self.db.touches(actor_id(self.db.repo, "codex", "a"))[name]["meta"]
+        self.assertTrue(meta["partial"])
+        self.assertNotIn("alpha", str(meta))
+        put(self.root, name, "export const alpha = 2" + " " * MAX_FILE)
+        handle("claude", event(self.root, "claude", "b", path=name))
+        reply = handle("codex", event(self.root, "codex", "a", "PreToolUse", name))
+        self.assertIn("source-changed", str(reply))
+        self.assertIn("another session", str(reply))
+        self.assertNotIn(
+            "source-changed", str(handle("codex", event(self.root, "codex", "a", "PreToolUse", name)))
+        )
 
     def test_guard_requires_live_witness_and_exact_delete(self):
         self.db.configure({"guard": True})

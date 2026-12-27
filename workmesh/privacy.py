@@ -62,6 +62,8 @@ _EXPLICIT_SECRET = re.compile(_SECRET_PREFIX + ")")
 _MIGRATION_SLUG = re.compile(r"[0-9]{8,20}(?:_[a-z0-9]{1,28}){3,}\.sql")
 UNSAFE = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff\u202a-\u202e\u2066-\u2069]")
 MAX_FILE = 192 * 1024
+# Only a file named by a plan or an edit can use this larger fingerprint budget.
+MAX_WATCHED = 1024 * 1024
 DATALESS = 0x40000000  # SF_DATALESS on Darwin
 
 
@@ -228,3 +230,10 @@ def read_file(root: Path, name: str, limit=MAX_FILE) -> bytes | None:
         if parent is not None:
             os.close(parent)
     return None
+
+
+def current_stamp(root, path):
+    data = read_file(root, path, limit=MAX_WATCHED)
+    if data is not None:
+        return digest(data)
+    return None if (root / path).exists() else "missing"

@@ -33,6 +33,7 @@ TOPIC = {
     "delete-in-progress": "Una eliminación coincide con otra tarea",
     "same-file": "Dos tareas coinciden en el mismo archivo",
     "same-path": "Dos tareas coinciden en una ruta en copias distintas",
+    "directory-overlap": "Una tarea coincide con la carpeta prevista por otra sesión",
     "same-logic": "Posible implementación duplicada",
     "parallel-route": "Posible ruta duplicada",
     "parallel-schema": "Posibles migraciones incompatibles",
@@ -209,6 +210,9 @@ def advise(db, alerts, nodes):
         a, b = by_id[item["a"]], by_id[item["b"]]
         if code == "source-rule":
             item["next"] = "inform"
+            continue
+        if code == "directory-overlap":
+            item["next"] = "continue" if _family(a) == _family(b) else "inform"
             continue
         item["next"] = "review" if code in REVIEW_ONLY else "continue"
         if code not in TOPIC:
@@ -466,6 +470,8 @@ def coordinate(
 def notice_key(item, by_id):
     """Group repeated overlap warnings. A new declaration or a reply gets its own notice."""
     code, step = item["code"], item["next"]
+    if code == "directory-overlap":
+        return digest(code, item["b"], by_id[item["b"]]["details"].get("epoch", 0), item["evidence"])
     if code in ("same-file", "same-path") and step == "inform":
         a, b = by_id[item["a"]], by_id[item["b"]]
         shared = sorted(a["files"].keys() & b["files"].keys())

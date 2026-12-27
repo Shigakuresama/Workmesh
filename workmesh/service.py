@@ -10,7 +10,7 @@ from .coordination import advise, alias_for, coordinate
 from .git import GitError, Repo, valid_ref
 from .intent import branch_notes, references, topic_terms
 from .origins import source as input_source
-from .privacy import digest, label, public_note, read_file, safe_path
+from .privacy import current_stamp, digest, label, public_note, safe_path
 from .snapshot import _ref_node, describe, snapshot
 from .state import KINDS, actor_id, phase
 
@@ -141,13 +141,6 @@ def _pulls(db):
     if not snap:
         return {"source": "unknown", "items": [], "stale": True}
     return dict(snap, source="snapshot", stale=not 0 <= time.time() - snap["at"] < 3600)
-
-
-def current_stamp(root, path):
-    data = read_file(root, path)
-    if data is not None:
-        return digest(data)
-    return None if (root / path).exists() else "missing"
 
 
 def _lifetime(mode, ttl):
