@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<evaluation>
+  <qa_pair><question>En la demo de pedidos, ¿cuántos worktrees ve la sesión móvil contando el suyo?</question><answer>2</answer></qa_pair>
+  <qa_pair><question>¿Qué versión de orders declara como proveedora la sesión de la rama api?</question><answer>v2</answer></qa_pair>
+  <qa_pair><question>¿Qué versión de orders espera la aplicación móvil de la rama principal?</question><answer>v1</answer></qa_pair>
+  <qa_pair><question>¿Cuál es el código del aviso de incompatibilidad entre contratos explícitos?</question><answer>contract-mismatch</answer></qa_pair>
+  <qa_pair><question>Al comparar la respuesta de GET /api/orders/{} con la vista del pedido, ¿qué campo ha desaparecido?</question><answer>price</answer></qa_pair>
+  <qa_pair><question>¿Qué está pendiente de confirmar en el buzón del consumidor móvil?</question><answer>Keep price for mobile v1</answer></qa_pair>
+  <qa_pair><question>¿En qué rama se desarrolla la sesión que debe coordinar la transición del contrato como proveedora?</question><answer>api</answer></qa_pair>
+  <qa_pair><question>¿Qué prueba de consumidor está directamente relacionada con el tipo Order de common.ts?</question><answer>mobile/Card.test.ts</answer></qa_pair>
+  <qa_pair><question>Antes de retirar Order, ¿qué documento sin commit se tendría que revisar?</question><answer>docs/migration.md</answer></qa_pair>
+  <qa_pair><question>En el análisis de impacto para docs/migration.md, ¿cuántos archivos de código se indexan?</question><answer>0</answer></qa_pair>
+</evaluation>

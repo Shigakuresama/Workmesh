@@ -1,0 +1,6 @@
+{
+  "enabled": true,
+  "ttl": 1800,
+  "guard": false,
+  "exclude": ["fixtures/private/*", "**/generated/*"]
+}

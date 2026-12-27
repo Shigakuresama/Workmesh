@@ -1,0 +1,73 @@
+{
+  "head": "83187486f9ac",
+  "typescript": "5.9.3",
+  "candidates": 618,
+  "unreadable": 1,
+  "targets": [
+    {
+      "specifier": "@sce/db-types",
+      "literal": 209,
+      "excluded": 0,
+      "text_only": 0,
+      "ast": 209,
+      "matched": 209,
+      "not_selected": 0,
+      "other_edges": 0,
+      "indexed": 5950
+    },
+    {
+      "specifier": "@sce/dsm-client",
+      "literal": 212,
+      "excluded": 7,
+      "text_only": 2,
+      "ast": 203,
+      "matched": 203,
+      "not_selected": 0,
+      "other_edges": 8,
+      "indexed": 5950
+    },
+    {
+      "specifier": "@sce/address-intelligence",
+      "literal": 12,
+      "excluded": 0,
+      "text_only": 0,
+      "ast": 12,
+      "matched": 12,
+      "not_selected": 0,
+      "other_edges": 0,
+      "indexed": 5950
+    },
+    {
+      "specifier": "@sce/shared/home-people",
+      "literal": 27,
+      "excluded": 0,
+      "text_only": 0,
+      "ast": 27,
+      "matched": 27,
+      "not_selected": 0,
+      "other_edges": 5,
+      "indexed": 5950
+    }
+  ],
+  "deep": true,
+  "coverage": {
+    "eligible": 5954,
+    "indexed": 5950,
+    "reused": 0,
+    "invalidated": 0,
+    "discarded": false,
+    "parsed": 5950,
+    "git": 5950,
+    "local": 0,
+    "unavailable": 4,
+    "out_of_scope": 0,
+    "pending": 0,
+    "search_partial": false,
+    "surface_only": 1,
+    "limited": 70,
+    "config_errors": 0,
+    "ambiguous": 0,
+    "unresolved_aliases": 24,
+    "stale": false
+  }
+}
