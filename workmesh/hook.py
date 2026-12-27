@@ -130,10 +130,13 @@ def _guard(db, who, deletes, files):
             (who, db.repo.tid, db.repo.branch, path),
         ):
             now = int(time.time())
+            meta = json.loads(row["meta"])
             if (
                 phase(row, now, db.ttl) == "active"
                 and 0 <= now - row["edited_at"] <= db.ttl
-                and json.loads(row["meta"]).get("stamp") == current
+                and meta.get("differs_from_head")
+                and meta.get("stamp") == current
+                and path in db.repo.dirty(paths=[path], timeout=0.3)
                 and current_stamp(db.repo.root, path) == current
             ):
                 return {

@@ -177,7 +177,7 @@ def _retire_clean_overlaps(db, nodes):
         try:
             for since, group in list(edits.items())[:8]:
                 paths = sorted({path for path, *_ in group})[:64]
-                key = "ref:" + digest("committed", since, head, *paths)
+                key = "ref:" + digest("committed-ancestry", since, head, *paths)
                 versions = db.cached(key)
                 if versions is None:
                     versions = db.repo.committed(since, head, paths)
@@ -251,6 +251,10 @@ def session_nodes(db, *, verify=True):
                 stamp = f["meta"].get("stamp") or f["meta"].get("read_stamp")
                 if not stamp:
                     continue
+                if f["mode"] == "edit" and f["meta"].get("differs_from_head"):
+                    # A subsequent save invalidates semantic details, but two
+                    # different observed versions still establish an overlap.
+                    f["observed_edit"] = stamp
                 key = (row["tree"], path)
                 if key not in stamps:
                     stamps[key] = current_stamp(roots[row["tree"]], path)

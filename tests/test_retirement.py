@@ -102,7 +102,7 @@ class RetirementTest(Project):
         self.assertEqual(self.peers("east"), [])
 
     def test_joint_edits_stay_settled_when_one_session_continues(self):
-        large = "x" * MAX_FILE  # Beyond the reading limit an edit has no stamp to compare.
+        large = "x" * MAX_FILE  # Beyond the semantic limit only the current file has a fingerprint.
         for path, body, rewritten in (
             ("saved.ts", "", None),
             ("formatted.ts", "", "export const formatted = 2;\n"),  # As a commit hook would.
@@ -128,6 +128,25 @@ class RetirementTest(Project):
         self.assertEqual(self.peers("north"), [EAST])
         self.hook("west", "export const total = 2 // pending")
         self.assertEqual(self.peers("west"), [EAST, NORTH])
+
+    def test_rewritten_branch_does_not_retire_a_lost_edit_on_a_sibling_commit(self):
+        git(self.root, "switch", "-qc", "other")
+        put(self.root, "common.ts", "export const sibling = 1")
+        self.commit(self.root)
+        git(self.root, "switch", "-qc", "topic", "main")
+        put(self.root, "first.ts", "export const first = 1")
+        self.commit(self.root)
+        self.plan("north")
+        self.hook("west", "export const onlyInOldWork = 2")
+        put(self.root, "common.ts", git(self.root, "show", "HEAD:common.ts") + "\n")
+        git(self.root, "switch", "-q", "other")
+        git(self.root, "branch", "-m", "topic", "previous-topic")
+        git(self.root, "branch", "-m", "topic")
+        self.assertEqual(self.peers("north"), [WEST])
+        with self.store() as db:
+            owner = actor_id(db.repo, "codex", "west")
+            session = next(s for s in report(db)["sessions"] if s["id"] == owner)
+            self.assertEqual(session["paths"]["common.ts"], "recheck")
 
     def test_a_clean_file_is_no_evidence_without_a_commit_on_it(self):
         for session in ("west", "east"):

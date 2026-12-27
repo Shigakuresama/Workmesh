@@ -162,6 +162,18 @@ class HookTest(Project):
             "source-changed", str(handle("codex", event(self.root, "codex", "a", "PreToolUse", name)))
         )
 
+    def test_guard_does_not_block_on_a_no_op_post_event(self):
+        self.db.configure({"guard": True})
+        handle("claude", event(self.root, "claude", "x", path="common.ts"))
+        req = event(self.root, "codex", "y", "PreToolUse", "common.ts", delete=True)
+        reply = handle("codex", req)
+        self.assertNotIn("permissionDecision", str(reply))
+        self.assertIn("delete-in-progress", str(reply))
+        put(self.root, "common.ts", "export const integrated = 1")
+        handle("claude", event(self.root, "claude", "x", path="common.ts"))
+        self.commit(self.root)
+        self.assertNotIn("permissionDecision", str(handle("codex", req)))
+
     def test_guard_requires_live_witness_and_exact_delete(self):
         self.db.configure({"guard": True})
         put(self.root, "common.ts", "export const nextId = 42")

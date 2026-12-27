@@ -11,7 +11,7 @@ from .origins import DISPLAY, caption
 PATH_MODES = {
     "plan": "plan",
     "intent": "edición prevista",
-    "edit": "edición observada",
+    "edit": "edición notificada",
     "delete": "borrado observado",
     "committed": "en commit",
     "recheck": "releer",

@@ -99,6 +99,48 @@ class StateTest(Project):
             with self.assertRaisesRegex(ValueError, "branch"):
                 db.send(sender, first, "Now unreachable")
 
+    def test_unrelated_detached_checkouts_do_not_share_plans_declarations_or_mail(self):
+        from workmesh.service import publish
+
+        git(self.root, "switch", "-qc", "other")
+        put(self.root, "other.ts", "export const pr=2")
+        target = self.commit(self.root)
+        git(self.root, "switch", "--detach", "-q", "main")
+        put(self.root, "first.ts", "export const pr=1")
+        self.commit(self.root)
+        with closing(Store(Repo(self.root))) as db:
+            old = publish(
+                db,
+                "codex",
+                "same",
+                title="First",
+                paths=["first.ts"],
+                provide={"ship": "v2"},
+                source="common.ts",
+            )["id"]
+            other = publish(db, "claude", "peer", title="Peer")["id"]
+            db.send(other, old, "Earlier message")
+        git(self.root, "switch", "-q", "main")
+        git(self.root, "switch", "--detach", "-q", target)
+        with closing(Store(Repo(self.root))) as db:
+            who = actor_id(db.repo, "codex", "same")
+            self.assertNotEqual(who, old)
+            self.assertIsNone(db.own(old))
+            self.assertFalse(db.inbox(who))
+            self.assertEqual(next(s for s in db.sessions() if s["id"] == old)["phase"], "switched")
+            self.assertEqual(db.declarations()[0]["validity"], "other-context")
+            db.update(who, "codex")
+            with self.assertRaisesRegex(ValueError, "branch"):
+                db.send(who, old, "Wrong context")
+
+    def test_detached_linked_worktree_keeps_its_identity_on_a_linear_commit(self):
+        root = self.tmp / "detached"
+        git(self.root, "worktree", "add", "--detach", "-q", str(root))
+        first = actor_id(Repo(root), "codex", "one")
+        put(root, "test.ts", "export const edited = true")
+        self.commit(root)
+        self.assertEqual(first, actor_id(Repo(root), "codex", "one"))
+
     def test_send_to_a_different_worktree_checks_its_current_branch(self):
         other = self.tree()
         with closing(Store(Repo(other))) as db:

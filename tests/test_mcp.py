@@ -56,7 +56,7 @@ class MCPTest(Project):
         cli = subprocess.check_output(
             [sys.executable, "-IBS", str(ROOT / "run.py"), "status"], cwd=self.root
         ).decode()
-        self.assertIn("common.ts (edición observada)", cli)
+        self.assertIn("common.ts (edición notificada)", cli)
         self.assertIn("common.ts (plan)", cli)
         (self.root / "common.ts").write_text("changed outside both sessions")
         result = invoke(self.root, init() + [call("status")])[-1]["result"]["structuredContent"]
@@ -68,12 +68,42 @@ class MCPTest(Project):
 
         from workmesh.hook import handle
 
-        for session in ("one", "two"):
+        for i, session in enumerate(("one", "two")):
+            (self.root / "common.ts").write_text(f"export const revision = {i}")
             handle("codex", event(self.root, "codex", session, path="common.ts"))
         view = invoke(self.root, init() + [call("status")])[-1]["result"]["structuredContent"]
         item = next(a for a in view["alerts"] if a["code"] == "same-file")
         self.assertEqual(item["confidence"], "observed")
         self.assertEqual(item["next"], "inform")
+        self.assertEqual({s["path_modes"]["common.ts"] for s in view["sessions"]}, {"edit", "recheck"})
+
+    def test_repeated_post_events_without_byte_changes_do_not_prove_an_overlap(self):
+        from test_hooks import event
+
+        from workmesh.hook import handle
+
+        for session in ("one", "two"):
+            handle("codex", event(self.root, "codex", session, path="common.ts"))
+        view = invoke(self.root, init() + [call("status")])[-1]["result"]["structuredContent"]
+        alert = next(a for a in view["alerts"] if a["code"] == "same-file")
+        self.assertEqual(alert["confidence"], "inferred")
+        self.assertEqual(alert["next"], "inform")
+
+    def test_worktree_overlap_requires_a_modified_version_in_both_checkouts(self):
+        from test_hooks import event
+
+        from workmesh.hook import handle
+
+        peer = self.tree()
+        (self.root / "common.ts").write_text("export const first = 1")
+        handle("codex", event(self.root, "codex", "a", path="common.ts"))
+        for changed in (False, True):
+            if changed:
+                (peer / "common.ts").write_text("export const second = 1")
+            handle("claude", event(peer, "claude", "b", path="common.ts"))
+            view = invoke(self.root, init() + [call("status")])[-1]["result"]["structuredContent"]
+            alert = next(a for a in view["alerts"] if a["code"] == "same-path" and "case" in a)
+            self.assertEqual(alert["confidence"], "observed" if changed else "inferred")
 
     def test_cli_stdio_new_and_legacy_handshakes(self):
         response = invoke(

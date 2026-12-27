@@ -43,7 +43,10 @@ def describe(db, paths, mode="edit"):
     external = mode in ("plan", "intent")
     # A commit during the task must not erase the removed names seen by other branches.
     baseline = "" if external else (repo.fork() or repo.head)
-    before = repo.blobs(baseline, [p for p in allowed if supported(p)])
+    before = repo.blobs(
+        baseline, [p for p in allowed if supported(p) or (not external and baseline == repo.head)]
+    )
+    at_head = before if baseline == repo.head or external else repo.blobs(repo.head, allowed)
     for name in allowed:
         raw = read_file(repo.root, name, limit=MAX_WATCHED)
         previous = features(db, name, before.get(name))
@@ -79,6 +82,8 @@ def describe(db, paths, mode="edit"):
         else:
             meta = delta(features(db, name, raw, durable=False), previous)
         meta["read_stamp" if external else "stamp"] = digest(raw) if raw is not None else "missing"
+        if not external and raw is not None and name in at_head and raw != at_head[name]:
+            meta["differs_from_head"] = True
         files[name] = (mode, meta)
     return files
 

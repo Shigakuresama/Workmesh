@@ -331,10 +331,10 @@ def compare(a, b, graph=None, *, paths_cache=None, budget=2400, stats=None):
             if {a["kind"], b["kind"]} & {"index", "branch"}:
                 continue
             code = "unattributed-change"
-        observed = (
-            code in ("same-file", "same-path")
-            and modes == {"edit"}
-            and all(n["files"][p]["meta"].get("stamp") not in (None, "missing") for n in (a, b))
+        versions = [n["files"][p].get("observed_edit") for n in (a, b)]
+        observed = all(versions) and (
+            (code == "same-file" and "edit" in modes and versions[0] != versions[1])
+            or (code == "same-path" and modes == {"edit"})
         )
         hit(code, p, [p], observed=observed)
     for x in a.get("claims", []):

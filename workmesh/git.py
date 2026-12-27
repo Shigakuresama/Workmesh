@@ -165,6 +165,35 @@ def git(root, *args, data=None, accept=(0,), timeout=2, limit=4 << 20):
     return out
 
 
+DETACHED = "@detached HEAD"  # Cannot collide with a Git branch (contains a space).
+
+
+def _detached_context(root, head):
+    """Retain a detached task across commits, never identify it by worktree alone."""
+    try:
+        # Git filters the reflog locally. Only request a commit ID, never
+        # reflog messages, people or the name of the previous branch.
+        anchor = git(
+            root,
+            "log",
+            "-g",
+            "-1",
+            "--format=%H",
+            "--no-show-signature",
+            "--no-notes",
+            "--extended-regexp",
+            r"--grep-reflog=^(checkout:|reset:|rebase \(start\):|worktree:|$)",
+            "HEAD",
+            timeout=0.3,
+            limit=128,
+        ).strip()
+    except GitError:
+        anchor = b""
+    # Without a trustworthy boundary, isolate each revision as in 1.3.0.
+    oid = anchor.decode("ascii") if re.fullmatch(rb"[0-9a-f]{40,64}", anchor) else head
+    return DETACHED + " " + oid[:16]
+
+
 def parse_records(data: bytes) -> list:
     rows = []
     for chunk in data.rstrip(b"\0").split(b"\0\0"):
@@ -180,9 +209,7 @@ def parse_records(data: bytes) -> list:
                 {
                     "root": Path(values["worktree"]),
                     "head": head,
-                    # Detached commits move HEAD without switching terminals. A space
-                    # keeps this label distinct from every possible Git branch.
-                    "branch": label(branch) if branch else "@detached HEAD",
+                    "branch": label(branch) if branch else DETACHED,
                 }
             )
     return rows
@@ -268,6 +295,8 @@ class Repo:
                 elif dot != self.common:
                     continue
                 st = dot.stat()
+                if row["branch"] == DETACHED:
+                    row["branch"] = _detached_context(root, row["head"])
                 row["id"] = digest(self.key, root, st.st_ino, getattr(st, "st_birthtime", 0))[:16]
                 row["index_stamp"] = _index_stamp(pointer)
                 records.append(row)
@@ -408,6 +437,9 @@ class Repo:
             "--no-show-signature",
             "--format=",
             "--max-count=64",
+            # A rewritten branch may have touched the path on a sibling
+            # history. Such commits cannot settle this task's earlier edit.
+            *(["--ancestry-path"] if since else []),
             since + ".." + head if since else head,
             "--",
             *paths,
