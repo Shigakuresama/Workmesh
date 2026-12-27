@@ -6,6 +6,28 @@ La prueba de directorios separados usa el mismo commit y el mismo entorno, pero 
 
 Se simulan escrituras concurrentes durante la instalación, la imposibilidad de retirar un respaldo y la reapertura de sesiones descartadas. En dos clones desechables se comprueba que un documento ambiguo o una contradicción que solo existe en el índice de Git impidan confirmar un acuerdo.
 
+### Resultado de la revisión de 1.3.1
+
+El 27 de diciembre de 2026 se comprobó el código de `5ab03e2` en directorios temporales. El ZIP de fuentes contenía las 118 rutas de Git y su reconstrucción produjo las mismas seis sumas SHA-256.
+
+| Entorno | Pruebas superadas | Tiempo de la suite |
+|---|---:|---:|
+| macOS arm64, Python 3.15.2, desde el ZIP | 403 | 100,424 s |
+| macOS arm64, Python 3.9.6, desde el ZIP | 403 | 128,454 s |
+| Linux, Python 3.13.18, desde Git en un contenedor sin red y sin privilegios | 403 | 68,963 s |
+
+Tras esos ensayos se reprodujo otro caso en el que las dos terminales se habían reutilizado para tareas nuevas. En `ea996b4`, al sustituir el último plan original se libera la consulta y se conserva el buzón. Pasaron las 79 pruebas relacionadas con coordinación, decisiones, origen y continuidad en macOS con Python 3.15.2. Las 13 del ciclo de decisiones, incluido el caso nuevo, también pasaron en Linux con 3.13.18 y en macOS con 3.9.6.
+
+**Continuidad y trabajo ajeno.** Las pruebas reproducen objeciones tras guardar, hacer commit o cerrar la sesión que preguntó. Una sesión nueva recibe el estado del desacuerdo sin el texto de la respuesta anterior. También se cubren preguntas sobre cambios sucesivos en una misma API, una sesión inactiva, un archivo pendiente de commit tras cerrar la sesión y ediciones grandes que solo admiten comprobación de huella. La prueba de contención completó 4.000 aperturas con ocho escritores, sin errores y con la integridad de SQLite confirmada.
+
+**Actualización.** En un perfil temporal con dos sesiones de Codex se pasó de `52a88ff` (1.3.0) a la versión revisada con una pregunta abierta y un mensaje pendiente. Se conservaron el turno, el buzón, las configuraciones de los tres clientes y ambos cambios de un mismo archivo, uno en el índice y otro sin preparar. Una segunda actualización no requería escrituras. Desinstalar restauró la configuración anterior de Claude byte por byte y reinstalar recuperó la objeción registrada.
+
+**Importaciones.** En el piloto `83187486f9ac`, el filtro corregido admitió 92 rutas más de 11.526 versionadas. El índice ampliado cubrió 5.953 de 5.957 fuentes elegibles. En el [mismo contraste con TypeScript 5.9.3](#reproducción), cada consulta selectiva partió de una caché vacía. En el orden de los cuatro módulos de la prueba se examinaron 390, 431, 208 y 192 fuentes. Tanto la consulta selectiva como la ampliada encontraron las 453 relaciones confirmadas por el compilador (209, 205, 12 y 27) en 620 archivos candidatos legibles. Quedó un candidato sin leer y 13 relaciones adicionales fuera del criterio literal. La cifra mide esta muestra. Los alias sin resolver y los consumidores dinámicos requieren revisión. En otro ensayo, al retirar una exportación, el compilador y Workmesh señalaron los mismos dos consumidores. Tras restaurarla quedaron cero errores.
+
+**Coste de los avisos.** Con [bench_notices.py](../tools/bench_notices.py), Python 3.15.2 y 24 rondas alternando el orden de las versiones, la mediana de un evento previo a editar una ruta nueva fue de 116,80 ms en 1.3.0 y 115,50 ms en 1.3.1. En una ruta compartida fue de 104,96 y 105,62 ms. Cada versión mostró un aviso por la coincidencia repetida y ninguno para las rutas independientes. Las diferencias son pequeñas respecto a la variación observada. Estas mediciones incluyen el arranque de Python y Git. No miden el tiempo de respuesta del modelo.
+
+**Clientes y portabilidad.** Claude Code entregó el aviso de contrato y la orientación al iniciar una sesión temporal. Su complemento nativo conectó ocho herramientas. Codex descubrió cinco hooks y ocho herramientas nativas. En un perfil nuevo, los hooks requieren confianza. Antigravity validó el paquete y permitió instalarlo y retirarlo. El perfil aislado inició ACP, pero `session/new` devolvió `-32000` sin credenciales. El ensayo portátil intercambió una referencia sintética de macOS a Linux y de vuelta. En ambos sistemas comprobó la limpieza de los recursos temporales. El kit de Windows contenía el mismo programa, sus instrucciones y la huella correcta. `--require-windows` rechazó macOS. La [prueba en Windows nativo](windows.md) sigue pendiente.
+
 ## Piloto y mediciones de 1.3.0
 
 27 de diciembre de 2026 UTC. **Instalación local comprobada en macOS.** Se probaron el núcleo y el instalador en Linux. [El ensayo para Windows](windows.md) está preparado y su ejecución nativa queda pendiente. Los ejemplos que escriben archivos, combinan ramas o ejecutan pruebas usaron proyectos temporales. El proyecto piloto se consultó en modo de lectura.
@@ -74,14 +96,15 @@ En T3 se comprobó por lectura posterior el registro con `WORKMESH_MCP_SCHEMA=1.
 
 ## Cómo repetir la comprobación
 
-Desde una copia de confianza extraída en un entorno POSIX, con Git y Python instalados. Para comparar versiones indica la ruta local a la distribución 1.2.0 verificada. Los comandos del piloto con TypeScript se describen en [Reproducción](#reproducción).
+Desde una copia de confianza extraída en un entorno POSIX, con Git y Python instalados. Para repetir la comparación de avisos usa la distribución 1.3.0 verificada. El ensayo histórico de intención usa 1.2.0. Los comandos del piloto con TypeScript se describen en [Reproducción](#reproducción).
 
 ```sh
 python3 -B -W error -m unittest discover -s tests -q
 python3 -IBS tools/demo.py
 python3 -IBS tools/bench_intent.py /ruta/a/1.2.0/Workmesh/run.py
 python3 -IBS tools/bench_intent.py ./run.py
-python3 -IBS tools/bench_notices.py /ruta/a/1.2.0/Workmesh/run.py
+python3 -IBS tools/bench_notices.py /ruta/a/1.3.0/Workmesh/run.py --rounds 24
+python3 -IBS tools/check_contention.py --attempts 500
 python3 -B tests/benchmark.py --rounds 40 --hooks 12
 python3 -IBS tools/pack.py
 (cd dist && shasum -a 256 -c SHA256SUMS)
