@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Workmesh · cobertura y tiempo de análisis</title><style>
+:root{color-scheme:light dark;--quiet:color-mix(in srgb,currentColor 73%,transparent);
+--line:color-mix(in srgb,currentColor 15%,transparent);
+--old:color-mix(in srgb,currentColor 53%,transparent);
+--fast:var(--chart-1,light-dark(#126e86,#65ccdf));--deep:var(--chart-2,light-dark(#2e8156,#81d3a4))}
+*{box-sizing:border-box}
+body{margin:0;color:var(--foreground,light-dark(#182635,#eff3fa));font:14px/1.45 var(--font-sans,system-ui,sans-serif);
+font-variant-numeric:tabular-nums}
+main{display:grid;grid-template-columns:auto auto 1fr;gap:12px 3px;align-items:center}
+section,footer{grid-column:1/-1}
+input{position:absolute;opacity:0;width:1px;height:1px}
+label{border-radius:var(--radius,7px);color:var(--quiet);font-weight:550;padding:6px 10px;font-size:13px;cursor:pointer}
+input:focus-visible+label{outline:2px solid var(--ring,currentColor);outline-offset:1px}
+label:hover{color:inherit}
+input:checked+label{color:inherit;background:var(--secondary,color-mix(in srgb,currentColor 10%,transparent))}
+section{display:none}
+#pilot:checked~.pilot,#fixture:checked~.fixture,#imports:checked~.imports{display:grid;gap:12px}
+label{justify-self:start}
+.imports .measure{grid-template-columns:7.4em minmax(2em,1fr) 6em}
+.imports strong{display:block}
+.imports h2{margin:0;font-weight:600;font-size:16px}
+header, .measure, .stats, footer{display:grid;gap:12px}
+header,.measure{grid-template-columns:8.2em 1fr 6em 5.4em 5.1em;align-items:center}
+header,small,p{font-size:12px;color:var(--quiet)}
+header>span,.measure>span{text-align:right}
+header>span:first-child{text-align:left;grid-column:1/3}
+b{font-weight:600}
+.measure span:nth-child(3){font-weight:650}
+.track{height:11px;background:color-mix(in srgb,currentColor 9%,transparent);border-radius:4px;overflow:hidden}
+.track div{height:11px;background:var(--tone);border-radius:4px}
+.stats{grid-template-columns:repeat(2,1fr);border-block:1px solid var(--line);padding:12px 0;margin-top:4px}
+.stats div{display:grid;gap:2px;align-content:start}
+strong{letter-spacing:-.5px;font-size:22px;line-height:1.2}
+p{margin:0}
+footer{grid-template-columns:repeat(2,1fr);row-gap:4px}
+footer small{grid-column:1/-1}
+footer b{display:block;font-size:13px}
+footer span{font-size:14px;white-space:nowrap}
+@media(max-width:500px){
+main{gap:10px 2px}header,.measure{grid-template-columns:7.8em 1fr 5.2em 4.8em;gap:7px;font-size:12px}
+header span:last-child,.measure span:nth-child(5){display:none}
+label{font-size:12px;padding:6px 8px}.stats{gap:9px}strong{font-size:19px}
+footer b,footer span{font-size:12px}
+}
+@media(max-width:330px){header,.measure{grid-template-columns:6.3em 1fr 4.8em 4em;gap:4px}label{font-size:11px;padding-inline:5px}}
+</style></head>
+<body><main aria-label="Cobertura y tiempos locales">
+<input type="radio" id="imports" name="scenario" checked><label for="imports">4 módulos</label>
+<input type="radio" id="pilot" name="scenario"><label for="pilot">Antes y ahora</label>
+<input type="radio" id="fixture" name="scenario"><label for="fixture">Simulación</label>
+<section class="imports"><h2>Importaciones detectadas en SCEAutomation</h2>
+<div class="measure" style="--tone:var(--fast)"><b>Rápida A</b><div class="track" aria-hidden="true"><div style="width:96.231%"></div></div><span>434 / 451</span></div><div class="measure" style="--tone:var(--fast)"><b>Rápida B</b><div class="track" aria-hidden="true"><div style="width:100.000%"></div></div><span>451 / 451</span></div><div class="measure" style="--tone:var(--deep)"><b>Ampliada</b><div class="track" aria-hidden="true"><div style="width:100.000%"></div></div><span>451 / 451</span></div>
+<p>Referencia de TypeScript para 4 módulos. Cada consulta comenzó sin caché.
+La rápida puede omitir archivos por su límite de tiempo. Usa la ampliada si cambia un contrato.</p>
+<div class="stats">
+<div><strong>5 950 / 5 954</strong><small>Archivos examinados en el proyecto</small></div>
+<div><strong>24</strong><small>Alias sin resolver en el proyecto</small></div>
+</div><p>La cobertura del proyecto sigue siendo parcial. La comparación mide relaciones conocidas de la muestra.</p>
+</section><section class="pilot">
+<header><span>Importadores directos detectados</span><span>Hallados</span><span>En frío</span><span>Fuentes</span></header>
+<div class="measure" style="--tone:var(--old)"><b>1.0 · Original</b><div class="track" aria-hidden="true"><div style="width:0.000%"></div></div><span>0 / 209</span><span>1,32 s</span><span>589</span></div><div class="measure" style="--tone:var(--fast)"><b>1.1 · Rápida</b><div class="track" aria-hidden="true"><div style="width:100.000%"></div></div><span>209 / 209</span><span>1,69 s</span><span>390</span></div><div class="measure" style="--tone:var(--deep)"><b>1.1 · Ampliada</b><div class="track" aria-hidden="true"><div style="width:100.000%"></div></div><span>209 / 209</span><span>11,78 s</span><span>5 950</span></div>
+<div class="stats">
+<div><strong>0,59 s</strong><small>Mediana al repetir la consulta ampliada (5 veces)</small></div>
+<div><strong>5 950 / 5 954</strong><small>Archivos reutilizados en la última lectura amplia</small></div>
+</div><p>Referencias literales a <b>@sce/db-types</b> en TypeScript del piloto. Es una comprobación de un módulo concreto. La cobertura global sigue siendo parcial.</p></section><section class="fixture">
+<header><span>Importadores directos detectados</span><span>Hallados</span><span>En frío</span><span>Fuentes</span></header>
+<div class="measure" style="--tone:var(--old)"><b>1.0 · Original</b><div class="track" aria-hidden="true"><div style="width:33.333%"></div></div><span>2 / 6</span><span>0,11 s</span><span>750</span></div><div class="measure" style="--tone:var(--fast)"><b>1.1 · Rápida</b><div class="track" aria-hidden="true"><div style="width:100.000%"></div></div><span>6 / 6</span><span>0,20 s</span><span>192</span></div><div class="measure" style="--tone:var(--deep)"><b>1.1 · Ampliada</b><div class="track" aria-hidden="true"><div style="width:100.000%"></div></div><span>6 / 6</span><span>0,47 s</span><span>1 813</span></div>
+<div class="stats">
+<div><strong>0,11 s</strong><small>Mediana al repetir la consulta ampliada (5 veces)</small></div>
+<div><strong>1</strong><small>Archivos que requirieron análisis tras una edición</small></div>
+</div><p>Seis consumidores conocidos entre 1 813 archivos de prueba. La consulta ampliada produjo 0 falsos positivos en 4 controles.</p></section>
+<footer><div><b>Commit</b><span>15,35 → 15,42 ms</span></div><div><b>Merge rápido</b><span>15,07 → 15,01 ms</span></div>
+<small>Sin instalar → con Workmesh 1.1 · Medianas de 50 rondas por entorno en repositorios temporales.</small>
+</footer></main></body></html>

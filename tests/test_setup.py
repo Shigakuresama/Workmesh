@@ -1,0 +1,195 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from support import ROOT
+
+from workmesh import __version__
+
+
+class SetupTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="workmesh install ' ")
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        self.bin = self.home / ".local/bin/workmesh"
+        self.codex = self.home / ".codex/hooks.json"
+        self.claude = self.home / ".claude/settings.json"
+        self.agy = self.home / ".gemini/config/hooks.json"
+        self.initial = {
+            self.codex: b'{"hooks":{"SessionStart":[{"hooks":[{"command":"keep","type":"command"}]}]}}\n',
+            self.claude: b'{\n  "permissions": {"allow": ["Read"]},\n  "env":{"EXAMPLE":"DO_NOT_COPY_VALUE"}\n}\n',
+            self.agy: b'{"existing":{"PreInvocation":[{"command":"keep"}]}}',
+        }
+        for p, b in self.initial.items():
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b)
+        self.env = {**os.environ, "HOME": str(self.home), "WORKMESH_HOME": str(self.home / "statedir")}
+
+    def manage(self, *args, good=True):
+        p = subprocess.run(
+            [sys.executable, "-IBS", str(ROOT / "setup.py"), *args],
+            cwd=self.home,
+            env=self.env,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if good:
+            self.assertEqual(p.returncode, 0, p.stderr)
+        else:
+            self.assertNotEqual(p.returncode, 0)
+            self.assertNotIn("Traceback", p.stderr)
+        self.assertNotIn("DO_NOT_COPY_VALUE", p.stdout + p.stderr)
+        return p
+
+    def test_roundtrip_preserves_existing_settings_and_reversible_install(self):
+        self.manage("install", "--dry-run")
+        self.assertFalse(self.bin.exists())
+        self.manage("install")
+        existing = {p: p.read_bytes() for p in self.initial}
+        self.assertTrue(os.access(self.bin, os.X_OK))
+        p = subprocess.run(
+            [self.bin, "--version"], env=self.env, check=False, capture_output=True, text=True
+        )
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stdout.strip(), __version__)
+        for a in (".claude", ".agents"):
+            self.assertTrue((self.home / a / "skills/workmesh/SKILL.md").exists())
+        self.assertIn("keep", self.codex.read_text())
+        self.assertIn("existing", self.agy.read_text())
+        self.assertIn("workmesh", self.agy.read_text())
+        self.assertIn("DO_NOT_COPY_VALUE", self.claude.read_text())
+        self.assertEqual(len(json.loads(self.codex.read_text())["hooks"]["SessionStart"]), 2)
+        for method in ("install", "update", "status"):
+            self.manage(method)
+            self.assertEqual(existing, {p: p.read_bytes() for p in self.initial})
+        for p in (self.home / ".local/share/workmesh").rglob("*"):
+            if p.is_file():
+                self.assertNotIn(b"DO_NOT_COPY_VALUE", p.read_bytes())
+        self.manage("uninstall")
+        self.assertFalse(self.bin.exists())
+        self.assertEqual(self.initial, {p: p.read_bytes() for p in self.initial})
+        self.manage("uninstall")
+
+    def test_removes_only_own_entries_even_after_user_edit(self):
+        self.manage("install")
+        d = json.loads(self.claude.read_bytes())
+        d["permissions"]["allow"].append("extra")
+        d["hooks"]["PostToolUse"].append({"hooks": [{"command": "new"}]})
+        self.claude.write_text(json.dumps(d))
+        self.manage("uninstall")
+        after = json.loads(self.claude.read_bytes())
+        self.assertIn("extra", after["permissions"]["allow"])
+        self.assertEqual(after["hooks"], {"PostToolUse": [{"hooks": [{"command": "new"}]}]})
+
+    def test_no_partial_change_when_unsafe(self):
+        self.agy.write_bytes(b"{broken")
+        self.manage("install", good=False)
+        self.assertEqual(self.codex.read_bytes(), self.initial[self.codex])
+        self.assertFalse(self.bin.exists())
+        self.agy.write_bytes(self.initial[self.agy])
+        self.agy.rename(self.home / "links")
+        self.agy.symlink_to(self.home / "links")
+        self.manage("install", good=False)
+        self.assertEqual(self.codex.read_bytes(), self.initial[self.codex])
+        self.assertFalse(self.bin.exists())
+
+    def test_keep_personal_binary_and_edited_skill(self):
+        self.bin.parent.mkdir(parents=True, exist_ok=True)
+        self.bin.write_bytes(b"personal")
+        self.manage("install", good=False)
+        self.assertEqual(self.bin.read_bytes(), b"personal")
+        self.bin.rename(self.home / "saved")
+        self.manage("install")
+        skill = self.home / ".agents/skills/workmesh/SKILL.md"
+        skill.write_text("manual change")
+        self.manage("update", good=False)
+        self.assertEqual(skill.read_text(), "manual change")
+
+    def test_new_profile_clean_uninstall(self):
+        for path in self.initial:
+            path.unlink()
+        self.manage("install", "--clients", "codex")
+        self.assertTrue(self.codex.exists())
+        self.assertFalse(self.claude.exists())
+        self.assertFalse(self.agy.exists())
+        self.manage("uninstall")
+        self.assertFalse(self.codex.exists())
+
+    def test_update_keeps_order_and_manual_hook_edit_is_preserved(self):
+        self.manage("install")
+        data = json.loads(self.claude.read_bytes())
+        hooks = data["hooks"]["SessionStart"]
+        hooks.append({"hooks": [{"type": "command", "command": "later"}]})
+        self.claude.write_text(json.dumps(data))
+        self.assertTrue(json.loads(self.manage("status").stdout)["intact"])
+        self.assertEqual(json.loads(self.manage("update").stdout)["writes"], 0)
+        self.assertEqual(json.loads(self.claude.read_bytes()), data)
+        hooks[0]["hooks"][0]["timeout"] = 42
+        self.claude.write_text(json.dumps(data))
+        self.manage("uninstall", good=False)
+        self.assertEqual(json.loads(self.claude.read_bytes()), data)
+        self.assertTrue(self.bin.exists())
+
+    def test_interrupted_apply_rolls_back_and_keeps_late_user_write(self):
+        from unittest.mock import patch
+
+        from workmesh import install
+
+        original = install._atomic
+
+        def collision(base, path, before, after, mode):
+            if path == self.codex:
+                path.write_text('{"late":true}')
+            original(base, path, before, after, mode)
+
+        with (
+            patch.dict(os.environ, self.env),
+            patch("workmesh.install._atomic", side_effect=collision),
+            self.assertRaises(install.Conflict),
+        ):
+            install.manage("install")
+        self.assertEqual(self.codex.read_text(), '{"late":true}')
+        self.assertEqual(self.agy.read_bytes(), self.initial[self.agy])
+        self.assertEqual(self.claude.read_bytes(), self.initial[self.claude])
+        self.assertFalse(self.bin.exists())
+        self.assertFalse((self.home / ".local/share/workmesh/install.json").exists())
+
+    def test_missing_profile_is_not_recreated_by_uninstall(self):
+        self.manage("install")
+        self.agy.unlink()
+        self.manage("uninstall")
+        self.assertFalse(self.agy.exists())
+
+    def test_opt_in_linked_antigravity_profile_is_scoped_and_reversible(self):
+        link = self.home / ".gemini/config/mcp_config.json"
+        link.write_text("{}")
+        root = self.home / ".t3/userdata/providers/antigravity"
+        profile = root / ("a" * 64) / "config"
+        untouched = root / ("b" * 64) / "config"
+        for base in (profile, untouched):
+            base.mkdir(parents=True)
+        (profile / "mcp_config.json").symlink_to(link)
+        (untouched / "mcp_config.json").write_text("{}")
+        initial = b'{"private":{"SessionStart":[]}}'
+        (profile / "hooks.json").write_bytes(initial)
+        self.manage("install")
+        self.assertTrue((self.home / ".gemini/config/skills/workmesh/SKILL.md").exists())
+        self.assertEqual((profile / "hooks.json").read_bytes(), initial)
+        result = self.manage("update", "--linked-antigravity")
+        self.assertEqual(json.loads(result.stdout)["linked_antigravity"], 1)
+        self.assertTrue((profile / "skills/workmesh/SKILL.md").exists())
+        self.assertIn("workmesh", json.loads((profile / "hooks.json").read_bytes()))
+        self.assertFalse((untouched / "hooks.json").exists())
+        self.assertEqual(json.loads(self.manage("update", "--dry-run").stdout)["writes"], 0)
+        self.manage("uninstall")
+        self.assertEqual((profile / "hooks.json").read_bytes(), initial)
+        self.assertTrue((profile / "mcp_config.json").is_symlink())
+        self.assertFalse((profile / "skills/workmesh/SKILL.md").exists())
+        self.assertEqual(link.read_text(), "{}")

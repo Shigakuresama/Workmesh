@@ -1,0 +1,81 @@
+{
+  "head": "83187486f9ac",
+  "typescript": "5.9.3",
+  "candidates": 618,
+  "unreadable": 1,
+  "targets": [
+    {
+      "specifier": "@sce/db-types",
+      "literal": 209,
+      "excluded": 0,
+      "text_only": 0,
+      "ast": 209,
+      "matched": 192,
+      "not_selected": 17,
+      "other_edges": 0,
+      "indexed": 244
+    },
+    {
+      "specifier": "@sce/dsm-client",
+      "literal": 212,
+      "excluded": 7,
+      "text_only": 2,
+      "ast": 203,
+      "matched": 203,
+      "not_selected": 0,
+      "other_edges": 8,
+      "indexed": 429
+    },
+    {
+      "specifier": "@sce/address-intelligence",
+      "literal": 12,
+      "excluded": 0,
+      "text_only": 0,
+      "ast": 12,
+      "matched": 12,
+      "not_selected": 0,
+      "other_edges": 0,
+      "indexed": 208
+    },
+    {
+      "specifier": "@sce/shared/home-people",
+      "literal": 27,
+      "excluded": 0,
+      "text_only": 0,
+      "ast": 27,
+      "matched": 27,
+      "not_selected": 0,
+      "other_edges": 5,
+      "indexed": 192
+    }
+  ],
+  "repeat": {
+    "head": "83187486f9ac",
+    "targets": [
+      {
+        "specifier": "@sce/db-types",
+        "ast": 209,
+        "matched": 209,
+        "indexed": 390
+      },
+      {
+        "specifier": "@sce/dsm-client",
+        "ast": 203,
+        "matched": 203,
+        "indexed": 429
+      },
+      {
+        "specifier": "@sce/address-intelligence",
+        "ast": 12,
+        "matched": 12,
+        "indexed": 208
+      },
+      {
+        "specifier": "@sce/shared/home-people",
+        "ast": 27,
+        "matched": 27,
+        "indexed": 192
+      }
+    ]
+  }
+}

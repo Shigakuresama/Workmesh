@@ -1,0 +1,163 @@
+import concurrent.futures
+import os
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from support import Project, git, put
+
+from workmesh.git import Repo
+from workmesh.state import Store, actor_id, phase
+
+
+class StateTest(Project):
+    def setUp(self):
+        super().setUp()
+        self.repo = Repo(self.root)
+        self.store = Store(self.repo)
+        self.addCleanup(self.store.close)
+        self.a = actor_id(self.repo, "codex", "one")
+        self.b = actor_id(self.repo, "claude", "one")
+
+    def test_concurrent_last_close_rechecks_disappearing_sqlite_sidecars(self):
+        original = Path.lstat
+        for suffix in ("-shm", "-wal", "-journal"):
+            file = Path(str(self.store.path) + suffix)
+            for links in (None, 1, 2, 0):
+                with self.subTest(suffix=suffix, links=links):
+                    reads = []
+
+                    def during_close(path, file=file, reads=reads, links=links):
+                        if path != file:
+                            return original(path)
+                        reads.append(path)
+                        if len(reads) > 1 and links is None:
+                            raise FileNotFoundError
+                        return SimpleNamespace(
+                            st_mode=0o100600,
+                            st_uid=os.getuid(),
+                            st_nlink=0 if len(reads) == 1 else links,
+                        )
+
+                    with patch.object(Path, "lstat", during_close):
+                        if links in (None, 1):
+                            with closing(Store(self.repo)) as db:
+                                self.assertEqual(db.db.execute("PRAGMA quick_check").fetchone()[0], "ok")
+                        else:
+                            with self.assertRaises(PermissionError):
+                                Store(self.repo)
+                    self.assertEqual(len(reads), 2)
+
+    def test_an_existing_ledger_is_never_opened_and_closed_outside_sqlite(self):
+        monitor = patch("workmesh.state.os.open", wraps=os.open)
+        with monitor as opened, closing(Store(self.repo)) as other:
+            self.assertEqual(self.store.path, other.path)
+        self.assertNotIn(self.store.path, [call.args[0] for call in opened.call_args_list])
+
+    def test_lifecycle_and_compare_exchange(self):
+        db = self.store
+        row = db.update(self.a, "codex", title="invoice", status="pending")
+        self.assertEqual(phase(row, row["seen"], 60), "pending")
+        db.update(
+            self.a, "codex", expected=row["revision"], status="active", files={"common.ts": ("plan", {})}
+        )
+        with self.assertRaises(ValueError):
+            db.update(self.a, "codex", expected=row["revision"], title="lost update")
+        current = db.get(self.a)
+        self.assertEqual(phase(current, current["seen"] + 1, 60), "active")
+        self.assertEqual(phase(current, current["seen"] + 61, 60), "idle")
+        self.assertEqual(db.update(self.a, "codex", status="done")["status"], "done")
+        self.assertEqual(db.update(self.a, "codex", event="SessionEnd")["status"], "done")
+        current = db.update(self.a, "codex", event="UserPromptSubmit")
+        self.assertEqual(current["title"], "")
+        self.assertFalse(db.touches(self.a))
+        with self.assertRaises(ValueError):
+            db.update(self.a, "codex", title="PASSWORD=test")
+        self.assertFalse(db.db.in_transaction)
+
+    def test_concurrent_process_state_and_mail(self):
+        db = self.store
+        db.update(self.a, "codex")
+        db.update(self.b, "claude")
+        self.assertNotEqual(self.a, self.b)
+
+        def send(i):
+            with closing(Store(self.repo)) as other:
+                other.update(self.a, "codex", files={f"src/x{i}.ts": ("edit", {})})
+                return other.send(self.a, self.b, f"contract revision {i}")
+
+        with concurrent.futures.ThreadPoolExecutor(6) as pool:
+            ids = list(pool.map(send, range(18)))
+        self.assertEqual(len(set(ids)), 18)
+        self.assertEqual(len(db.touches(self.a)), 18)
+        self.assertEqual(len(db.inbox(self.b)), 18)
+        self.assertFalse(db.inbox(self.a))
+        self.assertFalse(db.ack(self.a, ids[0]))
+        self.assertTrue(db.ack(self.b, ids[0]))
+        self.assertEqual(len(db.inbox(self.b)), 17)
+        self.assertEqual(db.send(self.a, self.b, "contract revision 3"), ids[3])
+        with self.assertRaises(ValueError):
+            db.send(self.a, self.b, "Bearer abc123")
+        self.assertEqual(db.path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(db.path.parent.stat().st_mode & 0o777, 0o700)
+
+    def test_stale_decision_branch_and_isolation(self):
+        db = self.store
+        db.update(self.a, "codex", declarations=[("decide", "shop.api", "v1", "common.ts")])
+        self.assertEqual(db.declarations()[0]["validity"], "current")
+        put(self.root, "common.ts", "changed")
+        self.assertEqual(db.declarations()[0]["validity"], "source-changed")
+        git(self.root, "switch", "-qc", "another")
+        with closing(Store(Repo(self.root))) as other:
+            self.assertNotEqual(self.a, actor_id(other.repo, "codex", "one"))
+            self.assertEqual(other.sessions()[0]["phase"], "switched")
+            self.assertIsNone(other.own(self.a))
+        self.init(self.tmp / "other")
+        with closing(Store(Repo(self.tmp / "other"))) as other:
+            self.assertFalse(other.sessions())
+
+    def test_replaced_tree_on_same_branch_cannot_keep_a_claim(self):
+        other = self.tree()
+        repo = Repo(other)
+        actor = actor_id(repo, "claude", "two")
+        with closing(Store(repo)) as peer:
+            peer.update(actor, "claude", declarations=[("provide", "order", "v1", "common.ts")])
+        with closing(Store(Repo(self.root))) as db:
+            self.assertEqual(db.declarations()[0]["validity"], "current")
+            put(other, "common.ts", "changed")
+            self.assertEqual(db.declarations()[0]["validity"], "source-changed")
+            git(other, "switch", "-qc", "new-name")
+            git(self.root, "worktree", "add", "-q", str(self.tmp / "replacement"), "feature")
+        with closing(Store(Repo(self.root))) as db:
+            self.assertEqual(db.sessions()[0]["phase"], "switched")
+            self.assertEqual(db.declarations()[0]["validity"], "other-context")
+
+    def test_expiry_and_corruption(self):
+        db = self.store
+        db.update(self.a, "codex")
+        db.update(self.b, "claude")
+        db.send(self.a, self.b, "pending")
+        with patch("workmesh.state.time.time", return_value=db.get(self.a)["seen"] + 15 * 86400):
+            self.assertFalse(db.inbox(self.b))
+            db.prune()
+            self.assertFalse(db.sessions())
+        db.close()
+        db.path.write_bytes(b"corrupt")
+        with self.assertRaises(sqlite3.DatabaseError):
+            Store(self.repo)
+        self.assertEqual(db.path.read_bytes(), b"corrupt")
+
+    def test_deduplication_and_private_flags(self):
+        db = self.store
+        self.assertTrue(db.notify_once(self.a, "event"))
+        self.assertFalse(db.notify_once(self.a, "event"))
+        self.assertTrue(db.notify_once(self.b, "event"))
+        db.configure({"exclude": ["tmp/*"], "ttl": 90})
+        self.assertFalse(db.visible("tmp/example.py"))
+        self.assertEqual(db.ttl, 90)
+        with self.assertRaises(ValueError):
+            db.configure({"command": "echo dont-run"})
+        with self.assertRaises(ValueError):
+            db.configure({"ttl": 0})
