@@ -46,6 +46,7 @@ T3 guarda el canal de cada mensaje, no el aparato. Sus registros locales permite
 1. `server.trace.ndjson` relaciona cada mensaje con la conexión por la que llegó y con la hora en que se abrió.
 2. `t3 auth session list` indica cuándo se conectó por última vez cada aparato emparejado.
 3. Si un solo aparato se conectó en ese momento, con un margen de dos segundos, ese es el aparato.
+4. Una conexión abierta hace horas puede haber perdido su inicio en el registro. Entonces se busca por tipo y sistema. Si solo hay un aparato emparejado que encaje, como el único Mac de escritorio, es ese. Un navegador no se resuelve así, porque puede estar en cualquiera.
 
 Con cero o varios candidatos, o si hay mensajes pendientes de conexiones distintas, el aparato queda sin identificar y se conserva el canal. Workmesh hace esta comprobación únicamente cuando ya ha verificado que el texto corresponde a una persona. Consulta los aparatos una vez por conexión y pregunta a T3 mientras prepara los demás avisos. Si T3 tarda demasiado, solo se pierde este dato.
 

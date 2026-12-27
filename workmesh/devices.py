@@ -11,6 +11,7 @@ import json
 import os
 import re
 import stat
+import sys
 import tempfile
 import time
 from datetime import datetime
@@ -28,6 +29,18 @@ GAP = 2
 # T3 writes its diagnostics in batches of up to one second.
 WAIT = 0.5
 LIMIT = 1.5
+HOST = {"darwin": "macOS", "win32": "Windows"}.get(sys.platform, "Linux")
+KINDS = {"mobile": ("mobile", "tablet"), "desktop": ("desktop",)}
+SYSTEMS = (
+    ("okhttp", "Android"),
+    ("CFNetwork", "iOS"),
+    ("iPhone", "iOS"),
+    ("iPad", "iOS"),
+    ("Macintosh", "macOS"),
+    ("Windows NT", "Windows"),
+    ("Android", "Android"),
+    ("Linux", "Linux"),
+)
 NAME = re.compile(r"[^\W_][\w .'-]{0,23}")
 
 
@@ -87,7 +100,7 @@ def _start(row):
 
 
 def _sent(thread, after, now):
-    """Connection and time of the messages sent to a thread, oldest first."""
+    """Time, connection and kind of client of the messages sent to a thread, oldest first."""
     found = []
     for path in _logs()[:2]:
         for row in _rows(path, thread.encode()):
@@ -100,7 +113,10 @@ def _sent(thread, after, now):
                 and len(links) == 1
                 and after < _start(row) <= now + GAP
             ):
-                found.append((_start(row), str(links[0].get("traceId"))))
+                agent = str(info.get("user_agent.original"))
+                system = next((name for mark, name in SYSTEMS if mark in agent), "")
+                kind = (str(info.get("t3.client.surface")), system)
+                found.append((_start(row), str(links[0].get("traceId")), kind))
     return sorted(found)
 
 
@@ -117,32 +133,44 @@ def _clients(timeout):
     found = []
     for row in rows if isinstance(rows, list) else []:
         info = row.get("client") or {}
+        kind, system = info.get("deviceType"), info.get("os")
+        if kind == "desktop" and not system and info.get("ipAddress") in ("127.0.0.1", "::1"):
+            system = HOST
         # Closed vocabularies in T3. Anything else could be free text.
-        words = [w for w in (info.get("deviceType"), info.get("os")) if re.fullmatch(r"\w{2,16}", w or "")]
+        words = [w for w in (kind, system) if re.fullmatch(r"\w{2,16}", w or "")]
         seen = row.get("lastConnectedAt")
         found.append(
             {
                 "id": client_id(str(row.get("sessionId"))),
                 "system": " ".join(w for w in words if w != "unknown") or "unknown",
+                "kind": (kind, system),
                 "seen": datetime.fromisoformat(seen.replace("Z", "+00:00")).timestamp() if seen else None,
             }
         )
     return found
 
 
-def _connected_at(clients, moment):
-    near = [c for c in clients if c["seen"] and abs(c["seen"] - moment) <= GAP]
-    return near[0] if len(near) == 1 else None
+def _sender(clients, opened, surface, system):
+    """The client that connected at that moment or, without one, the only one of its kind."""
+    kinds = KINDS.get(surface)
+    able = [
+        c
+        for c in clients
+        if not kinds or (c["kind"][0] in kinds and (not system or c["kind"][1] in (system, None)))
+    ]
+    near = [c for c in able if opened and c["seen"] and abs(c["seen"] - opened) <= GAP]
+    # A browser can belong to any of them, so only its time counts.
+    left = near or (able if kinds else [])
+    return left[0] if len(left) == 1 else None
 
 
-def _client_of(trace):
+def _client_of(trace, kind):
     """Ask T3 once for each connection. Its answer holds until that connection closes."""
     key, saved = digest(trace)[:20], _load(connections_file())
     client = saved.get(key)
     if isinstance(client, dict) and set(client) == {"id", "system"}:
         return client
-    opened = _opened(trace)
-    client = opened and _connected_at(_clients(LIMIT), opened)
+    client = _sender(_clients(LIMIT), _opened(trace), *kind)
     if not client:
         return None
     client = {k: client[k] for k in ("id", "system")}
@@ -155,7 +183,7 @@ def search(thread):
     until = time.monotonic() + (WAIT if _logs() else 0)
     while not (sent := _sent(thread, time.time() - RECENT, time.time())) and time.monotonic() < until:
         time.sleep(0.1)
-    return {"trace": sent[-1][1], "client": _client_of(sent[-1][1])} if sent else None
+    return {"trace": sent[-1][1], "client": _client_of(*sent[-1][1:])} if sent else None
 
 
 def identify(db, thread, found):
@@ -166,7 +194,7 @@ def identify(db, thread, found):
     sent = _sent(thread, max(db.cached(key) or 0, now - RECENT), now)
     if not sent:
         return None
-    traces = {trace for _, trace in sent}
+    traces = {trace for _, trace, _ in sent}
     with db.transaction():
         # Messages wait in order. With several connections, start again after all of them.
         db.cache(key, sent[0][0] if len(traces) == 1 else sent[-1][0])
@@ -229,6 +257,7 @@ def known(timeout=5):
     clients, names = _clients(timeout), _names()
     models = list(_models())
     for client in clients:
+        client.pop("kind")
         near = {m for at, m in models if client["seen"] and abs(at - client["seen"]) <= GAP}
         if len(near) == 1:
             client["model"] = near.pop()

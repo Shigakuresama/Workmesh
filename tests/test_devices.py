@@ -62,12 +62,12 @@ class Devices(Project):
         with self.log.open("a", encoding="utf-8") as out:
             out.write(json.dumps(row) + "\n")
 
-    def client(self, ident, at, kind="mobile", system="Android"):
-        moment = datetime.fromtimestamp(at, timezone.utc).isoformat().replace("+00:00", "Z")
+    def client(self, ident, at, kind="mobile", system="Android", address="10.9.8.7"):
+        moment = at and datetime.fromtimestamp(at, timezone.utc).isoformat().replace("+00:00", "Z")
         self.clients.append(
             {
                 "sessionId": ident,
-                "client": {"label": "T3 Connect", "deviceType": kind, "os": system, "ipAddress": "10.9.8.7"},
+                "client": {"label": "T3 Connect", "deviceType": kind, "os": system, "ipAddress": address},
                 "lastConnectedAt": moment,
             }
         )
@@ -77,7 +77,7 @@ class Devices(Project):
         self.span(OPENED, trace, trace + "-auth", self.now - ago)
         return self.now - ago
 
-    def send(self, trace, ago=1, thread=THREAD):
+    def send(self, trace, ago=1, thread=THREAD, surface="mobile", agent="okhttp/5.4.0"):
         self.span(
             SENT,
             "rpc" + trace,
@@ -86,8 +86,8 @@ class Devices(Project):
             {
                 "orchestration_v2.command_type": "message.dispatch",
                 "orchestration_v2.thread_id": thread,
-                "t3.client.surface": "mobile",
-                "user_agent.original": "okhttp/5.4.0",
+                "t3.client.surface": surface,
+                "user_agent.original": agent,
             },
             [(trace, trace + "-ws")],
         )
@@ -137,13 +137,31 @@ class Devices(Project):
         with self.subTest("a prompt that nobody sent from a client"):
             self.prompt()
             self.assertIsNone(self.device())
-        with self.subTest("the start of the connection was rotated away"):
+        with self.subTest("two phones of a kind and a start that was rotated away"):
+            self.client("four", self.now - 8000)
             self.send("cc", 1)
             self.prompt()
             self.assertIsNone(self.device())
         with self.subTest("another thread"):
             self.send("bb", 0.5, thread="00000000-0000-4000-8000-000000000000")
             self.prompt()
+            self.assertIsNone(self.device())
+
+    def test_the_only_paired_client_of_its_kind_is_named_without_a_start_time(self):
+        mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/152 Electron/44"
+        self.client("phone", self.now - 7000)
+        remote = self.client("remote", None, "desktop", "macOS")
+        # The desktop app of this machine reports no system. Its address is local.
+        self.client("local", self.now - 9000, "desktop", None, address="127.0.0.1")
+        for host, found in (("Windows", remote), ("macOS", None)):
+            with self.subTest(host), patch("workmesh.devices.HOST", host):
+                devices.connections_file().unlink(missing_ok=True)
+                self.send("old", 3 if found else 2, surface="desktop", agent=mac)
+                self.prompt("web")
+                self.assertEqual((self.device() or {}).get("id"), found)
+        with self.subTest("a browser could be any computer or phone"):
+            self.send("tab", 1, surface="web", agent=mac)
+            self.prompt("web")
             self.assertIsNone(self.device())
 
     def test_tickets_addresses_and_session_ids_never_leave_the_reader(self):
