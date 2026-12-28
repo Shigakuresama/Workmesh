@@ -175,7 +175,7 @@ class HookTest(Project):
             self.assertIn(f"Claude [{writer}] recorded this version", str(reply))
             self.assertNotIn("unknown", str(reply))
             if identity == "reader":
-                self.assertIn(f"Claude {writer[:6]} dejó esta versión", reply["systemMessage"])
+                self.assertIn(f"Claude {writer[:6]} terminó y dejó cambios", reply["systemMessage"])
 
         # A later change made outside the tools cannot be attributed to that session.
         put(self.root, "notes.py", "third\n")

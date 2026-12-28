@@ -290,6 +290,13 @@ class Store:
 
         return conversations(self.repo, time.time() - self.ttl)
 
+    @cached_property
+    def delegated(self):
+        """Conversations that another one started to help it. Whoever started them talks to the person."""
+        from .threads import delegates
+
+        return delegates(self.repo, time.time() - DAY)
+
     def phase(self, row, now):
         """T3 knows when a conversation closes. Elsewhere only a long silence tells."""
         info = row["details"]
@@ -309,9 +316,10 @@ class Store:
             "enabled",
             "base",
             "guard",
+            "questions",
         }:
-            raise ValueError("Use only ttl, exclude, enabled, base and guard")
-        for name in ("enabled", "guard"):
+            raise ValueError("Use only ttl, exclude, enabled, base, guard and questions")
+        for name in ("enabled", "guard", "questions"):
             if name in changes and not isinstance(changes[name], bool):
                 raise ValueError("Expected true or false")
         if "ttl" in changes and (type(changes["ttl"]) is not int or not 60 <= changes["ttl"] <= DAY):
@@ -333,9 +341,19 @@ class Store:
             # contains source code, and changing a setting cannot settle a dispute.
             self.db.execute(
                 "DELETE FROM cache WHERE key NOT IN ('config','pruned','pulls','index-version','sanitized-lexer') "
-                "AND key NOT GLOB 'discussion:*' AND key NOT GLOB 'delivery:*'"
+                "AND key NOT GLOB 'discussion:*' AND key NOT GLOB 'delivery:*' AND key NOT GLOB 'box:*'"
             )
             if "exclude" in changes:
+                asked = self.db.execute("SELECT key,data FROM cache WHERE key GLOB 'box:*'").fetchall()
+                # A disagreement is about a name such as session.expiry, which is not a path.
+                files = {
+                    key: [part["item"] for part in json.loads(data)["about"] if part["kind"] != "choice"]
+                    for key, data in asked
+                }
+                self.db.executemany(
+                    "DELETE FROM cache WHERE key=?",
+                    [(key,) for key, paths in files.items() if not all(map(self.visible, paths))],
+                )
                 paths = self.db.execute(
                     "SELECT path FROM touches UNION SELECT source FROM declarations WHERE source != ''"
                 )
@@ -555,6 +573,9 @@ class Store:
                     (actor,),
                 )
                 self.db.execute("DELETE FROM notices WHERE actor=?", (actor,))
+                # A new task in the same conversation. Its open questions and replies still belong to it.
+                before = json.loads(old["details"]) if old else {}
+                details = {**{k: before[k] for k in ("lineage", "family") if k in before}, **(details or {})}
                 old = None
             prior = old or {}
             state = status or prior.get("status", "active")

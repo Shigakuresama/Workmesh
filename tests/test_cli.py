@@ -3,9 +3,13 @@ import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from unittest.mock import patch
 
 from support import ROOT, Project, git
+
+from workmesh.git import Repo
+from workmesh.state import Store
 
 
 class CliTest(Project):
@@ -43,6 +47,9 @@ class CliTest(Project):
         trees = [self.root, self.tree("consumer"), self.tree("server")]
         clients = ["codex", "codex", "claude", "antigravity", "codex", "claude", "antigravity", "codex"]
         participants = range(len(clients))
+        # This measures the election that an agent starts by hand. A box would already have asked.
+        with closing(Store(Repo(self.root))) as db:
+            db.configure({"questions": False})
 
         def invoke(i, *args):
             return self.call(*args, cwd=trees[i % len(trees)])

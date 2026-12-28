@@ -10,15 +10,15 @@ Una sesión real de Antigravity en T3, con los hooks en su perfil, recibió su i
 
 ## Prueba sin instalar en la cuenta
 
-El archivo `workmesh-windows-check-1.5.0.zip` reúne la guía, el programa de ensayo y su suma de comprobación. Extrae los tres archivos juntos antes de empezar. La huella dentro del ZIP permite comprobar la extracción. Para comprobar la procedencia del ZIP usa el recibo de la entrega obtenido por un canal de confianza.
+El archivo `workmesh-windows-check-1.6.0.zip` reúne la guía, el programa de ensayo y su suma de comprobación. Extrae los tres archivos juntos antes de empezar. La huella dentro del ZIP permite comprobar la extracción. Para comprobar la procedencia del ZIP usa el recibo de la entrega obtenido por un canal de confianza.
 
 Usa un equipo de pruebas autorizado, con CPython 3.13 o posterior y Git para Windows moderno en PATH. Trabaja como usuario normal, desde una carpeta local en disco fijo, fuera de OneDrive y unidades de red. El intérprete, Git y la distribución deben ser de confianza. Esta prueba no necesita cuenta de un modelo, conexión a GitHub, repositorio de trabajo ni privilegios de administrador.
 
 En PowerShell, cambia a la carpeta extraída. Comprueba que la primera orden devuelve la huella del archivo `.pyz` que figura en `SHA256SUMS`. Si coincide, ejecuta la segunda orden.
 
 ```powershell
-Get-FileHash .\Probar-Workmesh-1.5.0.pyz -Algorithm SHA256
-py -3.13 -IBS .\Probar-Workmesh-1.5.0.pyz --require-windows
+Get-FileHash .\Probar-Workmesh-1.6.0.pyz -Algorithm SHA256
+py -3.13 -IBS .\Probar-Workmesh-1.6.0.pyz --require-windows
 ```
 
 Si se usa el código fuente extraído, el último comando equivalente es `py -3.13 -IBS .\tools\portable_smoke.py --require-windows`. Si se usa otro intérprete compatible, ajusta el selector de Python. El archivo único incluye su copia del programa. No requiere instalar paquetes de Python.

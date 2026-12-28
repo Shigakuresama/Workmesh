@@ -14,7 +14,7 @@ from .git import GitError, Repo
 from .origins import CHANNELS
 from .privacy import encode
 from .report import text_analysis, text_coordination, text_status
-from .service import discuss, feedback, import_pulls, publish, report
+from .service import discuss, feedback, import_pulls, publish, question, report
 from .state import CLIENTS, FINAL, KINDS, STATUSES, Store, actor_id
 
 
@@ -173,7 +173,7 @@ def run_command(db, args):
     client, session = identity(args)
     who = args.actor or actor_id(db.repo, client, session)
     action = args.action or "status"
-    if args.actor and not db.own(who):
+    if args.actor and not db.own(who) and args.action != "discuss":
         raise ValueError("Unknown actor on this branch. Refresh the status.")
     if action == "status":
         return report(
@@ -207,6 +207,7 @@ def run_command(db, args):
             raise ValueError("Start your session with plan or use --actor")
         row = publish(db, client, session, actor=args.actor, status=args.status, **kw)
         return {
+            **(question(db, row["id"]) if action != "finish" else {}),
             **{k: row[k] for k in ("id", "revision", "title", "status", "branch")},
             "related": feedback(db, row["id"]) if action != "finish" else [],
         }

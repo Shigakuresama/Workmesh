@@ -13,7 +13,7 @@ from .catalog import index_project
 from .git import GitError
 from .privacy import digest, read_file
 from .routes import scoped
-from .rules import DOC
+from .rules import COPY, DOC
 from .service import paths_in
 from .signals import (
     MANIFESTS,
@@ -61,7 +61,7 @@ def classify(path):
         return "security"
     if re.search(r"migrations?/|\.(?:sql|prisma)$", p):
         return "schema"
-    if re.search(r"(^|/)(?:i18n|locales|translations|l10n|messages)/|\.(?:po|strings|arb)$", p):
+    if COPY.search(p):
         return "copy"
     if p.endswith((".css", ".scss", ".sass", ".less", ".styl", ".svg")):
         return "visual"

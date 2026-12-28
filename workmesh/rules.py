@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from .privacy import digest
 
 DOC = re.compile(r"\.(?:mdx?|rst|adoc|txt)$", re.IGNORECASE)
+COPY = re.compile(r"(^|/)(?:i18n|locales|translations|l10n|messages)/|\.(?:po|strings|arb)$")
 _ASSIGN = re.compile(
     r" {0,3}(?:[-*]\s+)?\x60?([\w./:@-]{1,90})\s*=\s*([\w./:@+-]{1,100})\x60?"
     r"(?:\s+@until\s+([^\s\x60]{1,32})\x60?)?\s*"

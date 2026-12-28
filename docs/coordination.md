@@ -9,7 +9,7 @@ Si el equipo donde corre el agente es diferente del que envía las instrucciones
 | Situación | Respuesta del agente |
 |---|---|
 | Archivos independientes o una relación débil | Continúa y comprueba en silencio lo que pueda afectarle. |
-| Dos tareas apuntan al mismo archivo | Explica la coincidencia, relee la última versión y limita su cambio. Si son secciones independientes, sigue. |
+| Dos tareas apuntan al mismo archivo | Muestra la [caja de pregunta](#cajas-de-pregunta) y sigue la respuesta. |
 | El archivo ya tenía cambios locales | Avisa de que encontró cambios previos, conserva su contenido y evita asignarles un autor. |
 | Una pantalla usa una versión antigua de una API | Comprueba el consumidor y el contrato. Si puede conservar la compatibilidad dentro de la tarea, explica cómo y sigue. |
 | Dos decisiones incompatibles o una eliminación que pisaría trabajo | Aplaza esa operación, propone una salida y plantea una sola pregunta si hace falta elegir. Las demás tareas pueden continuar. |
@@ -26,6 +26,35 @@ Si el equipo donde corre el agente es diferente del que envía las instrucciones
 > El móvil todavía usa el campo `price` y el servidor va a sustituirlo por `total`. Recomiendo conservar ambos hasta actualizar el móvil. ¿Mantenemos esa transición o coordinamos el cambio de los dos clientes en una sola entrega?
 
 La pregunta se responde normalmente en el chat que la planteó. El agente registra un resumen breve y comparte el resultado en el buzón de las sesiones afectadas. Las demás reciben la novedad con su próximo evento compatible o al consultar el estado. Una ventana inactiva no se activa sola.
+
+## Cajas de pregunta
+
+Queremos que quien usa los chats decida cuando dos conversaciones se cruzan. Antes el agente solo recibía un aviso y lo resolvía por su cuenta. Ahora Workmesh reserva la pregunta para un solo chat y le entrega la caja ya escrita, que empieza por «Workmesh:» y nombra la otra conversación con el título que se ve en T3.
+
+> **Workmesh:** «RentCast en el mapa» también está cambiando application-repository.ts. ¿Cómo seguimos con esa parte?
+>
+> Seguir en paralelo (Recomendado) · Que lo haga este chat · Que lo haga el otro
+
+| Qué coincide entre dos conversaciones abiertas | Qué pasa |
+|---|---|
+| El mismo archivo de código, planeado o editado en el último día | Caja |
+| Propuestas, decisiones o versiones de contrato distintas para la misma clave | Caja con los dos valores |
+| Una borra un archivo que la otra está cambiando | Caja |
+| Solo listas que toca casi todo cambio: traducciones, changelog, lockfiles, documentos, tipos generados | Aviso, sin caja |
+| Carpetas cercanas, títulos parecidos, ramas o cambios sin autor conocido | Aviso, sin caja |
+| Una conversación y los ayudantes que ella misma lanzó | Nada. Se coordinan entre ellas |
+
+**Cómo llega.** La caja sale con el resultado de `workmesh_plan`, con el siguiente mensaje de la persona o al ir a editar. Si el agente intenta editar esa parte sin haber preguntado, Workmesh retiene esa edición una sola vez. Repetirla funciona, así que un fallo nunca deja el trabajo bloqueado. Si la persona pidió que no le pregunten, el agente toma la opción recomendada, la registra y lo cuenta en su respuesta.
+
+**Una sola vez.** Un chat muestra una caja a la vez. Cada par de chats recibe una pregunta por asunto al día, aunque aparezcan más archivos, y una respuesta solo cierra lo que la caja mostró. Si alguien no está de acuerdo en el otro chat, la objeción vuelve al que preguntó. Si tres chats tocan el mismo archivo, la caja nombra a los otros dos. Si un chat llega con uno de los valores que la caja ya mostró, espera esa misma respuesta. Con un valor nuevo sí se vuelve a preguntar. Acordar que los dos editen no autoriza a borrar el archivo. El otro chat avisa de que ya se está preguntando y, cuando hay respuesta, la lee y la sigue aunque el cruce haya desaparecido.
+
+**Cambios desde la terminal.** Claude cambia la mayoría de los archivos con comandos y no con su herramienta de edición. Después de un comando que puede escribir, Workmesh mira qué archivos sin commit se escribieron mientras corría, en la carpeta actual y en los worktrees que nombra, y los registra como trabajo de esa conversación. Si coinciden con otra, la caja sale en ese momento. El comando nunca se guarda. Los de solo lectura salen antes de consultar Git.
+
+**Trabajo ya integrado.** Si la rama base ya contiene la versión de un archivo que dejó un chat, ese chat deja de contar para ese archivo aunque siga abierto en T3.
+
+**Apagarlas.** `printf '%s' '{"questions":false}' | workmesh config` vuelve a los avisos sin caja en ese proyecto.
+
+**Límites.** El agente muestra la caja con su propia herramienta: `AskUserQuestion`, `request_user_input_async` o `ask_question`. T3 acepta solas las peticiones de un servidor MCP cuando Codex tiene acceso completo, por eso Workmesh no abre la caja directamente. En Codex y Antigravity solo se observan las herramientas de edición y los planes. Un archivo borrado desde la terminal tampoco se detecta.
 
 ## Cuándo investigar antes de avisar
 

@@ -556,7 +556,14 @@ class RegistrationTest(unittest.TestCase):
         )
         self.assertEqual(
             set(claude_reg.keys()),
-            {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "SessionEnd"},
+            {
+                "SessionStart",
+                "UserPromptSubmit",
+                "PreToolUse",
+                "PostToolUse",
+                "PostToolUseFailure",
+                "SessionEnd",
+            },
         )
         self.assertEqual(
             set(agy_reg.keys()),
@@ -575,7 +582,7 @@ class RegistrationTest(unittest.TestCase):
                     handler,
                     {"type": "command", "command": f"{cmd} {client}", "timeout": TIMEOUT},
                 )
-                if event in ("PreToolUse", "PostToolUse"):
+                if event in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
                     self.assertIn("matcher", groups[0])
                 else:
                     self.assertNotIn("matcher", groups[0])

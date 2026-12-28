@@ -11,6 +11,7 @@ from .git import GitError, Repo, valid_ref
 from .intent import branch_notes, references, topic_terms
 from .origins import source as input_source
 from .privacy import current_stamp, digest, label, public_note, safe_path
+from .question import asked, delivered, order, reserve_delivery, review, settle, told
 from .snapshot import _ref_node, describe, snapshot
 from .state import KINDS, actor_id
 
@@ -381,13 +382,32 @@ def feedback(db, actor):
                 if k in event
             },
         }
-        for event in advise(db, evaluated["alerts"], actors)
+        for event in told(db, advise(db, evaluated["alerts"], actors), by_id)
         if event["code"] != "import"
     ]
 
 
+def question(db, actor):
+    """The box that this plan makes necessary, ready for the agent's own question tool."""
+    _, actors, _, _ = session_nodes(db)
+    by_id = {n["id"]: n for n in actors}
+    if actor not in by_id:
+        return {}
+    # Paths and declarations are enough here. The semantic scan never opens a box.
+    alerts = advise(db, evaluate(actors, actor, limit=48, budget=0, focused_only=True)["alerts"], actors)
+    entry = next((e for e in review(db, actor, alerts, by_id) if e["state"] == "ask"), None)
+    if not entry or not reserve_delivery(db, entry["id"]):
+        return {}
+    text = order(db, actor, by_id[actor]["type"], entry)
+    with db.transaction():
+        delivered(db, entry["id"])
+    return {"question": text}
+
+
 def discuss(db, actor, case, answer=None, concern=None, channel=None, speaker=None, *, reopen=False):
     """Only current participants can coordinate. Do not block SQLite while reading Git."""
+    if settled := settle(db, actor, case, answer, concern, channel, speaker, reopen=reopen):
+        return settled
     if not db.config.get("enabled", True) or not db.own(actor):
         raise ValueError("Use a current session in an enabled project")
     sessions, actors, _, _ = session_nodes(db)
@@ -412,6 +432,9 @@ def discuss(db, actor, case, answer=None, concern=None, channel=None, speaker=No
         view = project_graphs(db, actors)
         if not view["coverage"]["discarded"]:
             item = matching(view["graph"])
+    box = item and asked(db, item, {n["id"]: n for n in actors})
+    if box and (settled := settle(db, actor, box[0], answer, concern, channel, speaker, reopen=reopen)):
+        return settled
     if item:
         return coordinate(
             db, actor, case, item, sessions, answer, concern, channel, speaker, reopen=reopen
@@ -550,7 +573,7 @@ def report(
         graph = index["graph"]
         snap["partial"] |= index["partial"]
     evaluation = evaluate(nodes, focus, graph)
-    advise(db, evaluation["alerts"], nodes)
+    told(db, advise(db, evaluation["alerts"], nodes), {n["id"]: n for n in nodes})
     # Keep an unfocused dashboard limited to state. Only a participating
     # session needs the human reply or the reason for an objection.
     for item in evaluation["alerts"]:

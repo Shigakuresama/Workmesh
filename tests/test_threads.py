@@ -2,13 +2,11 @@
 
 import json
 import os
-import sqlite3
 import time
 from contextlib import closing
-from datetime import datetime, timezone
 from unittest.mock import patch
 
-from support import Project
+from support import Conversations
 from test_hooks import event
 
 from workmesh.git import Repo
@@ -20,62 +18,13 @@ from workmesh.state import Store, actor_id
 HOURS = 5 * 3600
 
 
-class Threads(Project):
-    def setUp(self):
-        super().setUp()
-        self.base = self.home / ".t3/userdata/statev2.sqlite"
-        self.base.parent.mkdir(parents=True)
-        with closing(sqlite3.connect(self.base)) as t3, t3:
-            t3.execute(
-                "CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT PRIMARY KEY, title TEXT,"
-                "active_provider_thread_id TEXT, archived_at TEXT, deleted_at TEXT, payload_json TEXT,"
-                "project_id TEXT, updated_at TEXT)"
-            )
-            t3.execute("CREATE TABLE projection_projects(project_id TEXT PRIMARY KEY, workspace_root TEXT)")
-            t3.execute("INSERT INTO projection_projects VALUES('here',?)", (str(self.root),))
-            t3.execute("INSERT INTO projection_projects VALUES('elsewhere',?)", (str(self.tmp / "other"),))
-            t3.execute(
-                "CREATE TABLE orchestration_v2_projection_provider_threads("
-                "provider_thread_id TEXT PRIMARY KEY, driver TEXT, payload_json TEXT)"
-            )
-        for ctx in (
-            patch("workmesh.hook.schedule"),
-            patch("workmesh.devices.Path.home", return_value=self.home),
-        ):
-            ctx.start()
-            self.addCleanup(ctx.stop)
-
-    def thread(self, session, driver="claudeAgent", title="NEVER_RECORD_TITLE", project="here", **payload):
-        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-        with closing(sqlite3.connect(self.base)) as t3, t3:
-            t3.execute(
-                "INSERT INTO orchestration_v2_projection_threads VALUES(?,?,?,NULL,NULL,?,?,?)",
-                ("t-" + session, title, "p-" + session, json.dumps(payload), project, now),
-            )
-            t3.execute(
-                "INSERT INTO orchestration_v2_projection_provider_threads VALUES(?,?,?)",
-                ("p-" + session, driver, json.dumps({"nativeThreadRef": {"nativeId": session}})),
-            )
-
-    def settle(self, session, at):
-        moment = datetime.fromtimestamp(at, timezone.utc).isoformat().replace("+00:00", "Z")
-        with closing(sqlite3.connect(self.base)) as t3, t3:
-            t3.execute(
-                "UPDATE orchestration_v2_projection_threads SET payload_json=? WHERE thread_id=?",
-                (json.dumps({"settledAt": moment}), "t-" + session),
-            )
-
+class Threads(Conversations):
     def plan(self, session, client="claude"):
         handle(client, event(self.root, client, session, "SessionStart"))
         with closing(Store(Repo(self.root))) as db:
             actor = actor_id(db.repo, client, session)
             publish(db, client, session, actor=actor, title="Change the order", paths=["common.ts"])
         return actor
-
-    def age(self, seconds):
-        with closing(Store(Repo(self.root))) as db:
-            db.db.execute("UPDATE sessions SET seen=seen-?", (seconds,))
-            db.db.execute("UPDATE touches SET seen=seen-?", (seconds,))
 
     def warning(self, reader="reader"):
         """What another session hears when it goes to edit the planned file."""
