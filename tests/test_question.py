@@ -280,6 +280,18 @@ class QuestionTest(Conversations):
         options = self.call(both["question"])["questions"][0]["options"]
         self.assertEqual([o["label"] for o in options], ["v1", "v3", "Decidirlo después"])
 
+    def test_a_reopened_question_goes_before_an_older_reply(self):
+        self.join("one", paths=(), provide={"orders": "v1"})
+        actor, first = self.join("two", paths=(), use={"orders": "v2"})
+        self.discuss(actor, self.case(first), answer="Queda v1")
+        second = self.join("two", paths=(), use={"orders": "v2"}, propose={"orders": "v3"})[1]
+        self.discuss(actor, self.case(second), answer="Queda v2")
+        self.join("two", paths=(), use={"orders": "v2"}, propose={"orders": "v2"})
+        self.assertEqual(self.discuss(actor, self.case(second), reopen=True)["next"], "ask")
+        self.assertEqual(self.steps(actor), {"pending"})
+        self.discuss(actor, self.case(second), answer="Queda v1 y v2")
+        self.assertEqual(self.steps(actor), {"answered"})
+
     def test_a_box_that_another_reply_settled_does_not_silence_its_chat(self):
         self.join("one", paths=(), propose={"orders": "v1"})
         actor, plan = self.join("two", paths=(), propose={"orders": "v2"})

@@ -141,8 +141,8 @@ def _rows(db):
         (PREFIX + "*", int(time.time()) - DAY),
     ).fetchall()
     rows = [(key[len(PREFIX) :], json.loads(data)) for key, data in found]
-    # A reply settles its subject even if another box about it is still open.
-    return dict(sorted(rows, key=lambda row: "answer" not in row[1]))
+    # A reply settles its subject even if another box about it is still open, until the person reopens it.
+    return dict(sorted(rows, key=lambda row: 0 if row[1].get("reopened") else 1 if "answer" in row[1] else 2))
 
 
 def _values(node, key):
@@ -373,12 +373,14 @@ def settle(db, who, case, answer=None, concern=None, channel=None, speaker=None,
             )
         elif reopen:
             row = {k: v for k, v in row.items() if k not in ("answer", "answer_origin", "concerns")}
+            row["reopened"] = True
         elif answer is not None:
             answer = public_note(answer, 180)
             if row.get("answer", answer) != answer:
                 raise ValueError("A reply already exists. Reopen the question if the user changed it.")
             if "answer" not in row:
                 _notify(db, who, me, row, case, answer, origin)
+                row.pop("reopened", None)
                 row.update(answer=answer, **({"answer_origin": origin} if origin else {}))
         if concern is not None or answer is not None or reopen:
             db.cache(PREFIX + case, row)
