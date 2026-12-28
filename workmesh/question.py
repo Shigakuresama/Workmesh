@@ -143,8 +143,13 @@ def _rows(db):
     return {key[len(PREFIX) :]: json.loads(data) for key, data in found}
 
 
+def _values(node, key):
+    """What a chat declares for a name. It can use one value and propose another."""
+    return list(dict.fromkeys(c["value"] for c in node["claims"] if c["name"] == key))
+
+
 def _value(node, key):
-    return next((c["value"] for c in node["claims"] if c["name"] == key), "sin declarar")
+    return " / ".join(_values(node, key)) or "sin declarar"
 
 
 def _chat(by_id, talk):
@@ -164,7 +169,9 @@ def _state(row):
 
 
 def _chosen(value, row):
-    return re.search(rf"(?<!\w){re.escape(value)}(?!\w)", row.get("answer", ""), re.IGNORECASE) is not None
+    """Whether the reply names this value. A reply about v3.1 says nothing of v3."""
+    whole = rf"(?<!\w)(?<!\w[.+/-]){re.escape(value)}(?!\w|[.+/-]\w)"
+    return re.search(whole, row.get("answer", ""), re.IGNORECASE) is not None
 
 
 def _shows(row, me):
@@ -179,8 +186,10 @@ def _shows(row, me):
         if entry["kind"] == "choice":
             # Another chat with these values waits for the same reply. A new value is a new question,
             # unless it is the one that the person decided.
-            values = {_value(entry[side], item) for side in ("own", "peer")} - set(row["values"])
-            return ("choice", item) in chats and all(_chosen(value, row) for value in values)
+            values = {v for side in ("own", "peer") for v in _values(entry[side], item)}
+            return ("choice", item) in chats and all(
+                value in row["values"] or _chosen(value, row) for value in values
+            )
         # A deletion that waits for its answer looks like one more edit to the other chat.
         if pair <= chats.get(("removal", item), set()):
             return True
@@ -195,16 +204,16 @@ def _shows(row, me):
 def _reserve(db, me, entries, rows, touched):
     """Reserve the first subject that no question covers. Only what its box shows counts as asked."""
     shows = {case: _shows(row, me) for case, row in rows.items()}
-    for entry in (e for e in entries if e["kind"] == "choice"):
-        case = next((c for c, test in shows.items() if test(entry)), None)
-        late = {me, _talk(entry["peer"])} - _parties(rows[case]) if case else ()
+    # Each subject belongs to the first question that showed it, the same one that `review` reports.
+    owners = [next((case for case, test in shows.items() if test(entry)), None) for entry in entries]
+    for entry, case in zip(entries, owners):
+        late = {me, _talk(entry["peer"])} - _parties(rows[case]) if case and entry["kind"] == "choice" else ()
         if late:
             rows[case]["about"] += [{"kind": "choice", "item": entry["item"], "peer": t} for t in sorted(late)]
             db.cache(PREFIX + case, rows[case])
-    waiting = [shows[case] for case, row in rows.items() if row["asker"] == me and "answer" not in row]
-    if any(test(entry) for test in waiting for entry in entries):
+    if any(rows[case]["asker"] == me and "answer" not in rows[case] for case in owners if case):
         return
-    free = [e for e in entries if not any(test(e) for test in shows.values())]
+    free = [entry for entry, case in zip(entries, owners) if not case]
     lead = next(
         (e for e in free if touched is None or e["kind"] == "choice" or e["item"] in touched), None
     )
@@ -221,7 +230,13 @@ def _reserve(db, me, entries, rows, touched):
         "asker": me,
         "about": [{"kind": e["kind"], "item": e["item"], "peer": _talk(e["peer"])} for e in group],
         "values": sorted(
-            {_value(e[side], lead["key"]) for e in group for side in ("own", "peer") if e["kind"] == "choice"}
+            {
+                value
+                for e in group
+                if e["kind"] == "choice"
+                for side in ("own", "peer")
+                for value in _values(e[side], lead["key"])
+            }
         ),
         "at": int(time.time()),
     }
@@ -379,7 +394,7 @@ def settle(db, who, case, answer=None, concern=None, channel=None, speaker=None,
 
 
 def asked(db, item, by_id):
-    """The question that already speaks about an ordinary finding, so both share one reply."""
+    """The question that already speaks about an ordinary finding, as id and row. Both share one reply."""
     own, peer = by_id[item["a"]], by_id[item["b"]]
     code, subject = item["code"], item["evidence"]
     if (
@@ -392,15 +407,16 @@ def asked(db, item, by_id):
     kind = "choice" if code in CHOICES else "removal" if code == REMOVAL else "overlap"
     entry, me = {"kind": kind, "item": subject, "own": own, "peer": peer}, _talk(own)
     return next(
-        (case for case, row in _rows(db).items() if me in _parties(row) and _shows(row, me)(entry)), None
+        (found for found in _rows(db).items() if me in _parties(found[1]) and _shows(found[1], me)(entry)),
+        None,
     )
 
 
 def told(db, alerts, by_id):
     """Say in a report what a box already asked or settled. Its own case leads to the reply."""
     for item in alerts:
-        if case := asked(db, item, by_id):
-            item.update(case=case, next=_state(db.cached(PREFIX + case)))
+        if found := asked(db, item, by_id):
+            item.update(case=found[0], next=_state(found[1]))
     return alerts
 
 

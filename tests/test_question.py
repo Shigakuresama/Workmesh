@@ -266,6 +266,31 @@ class QuestionTest(Conversations):
         self.assertIn("Aquí: 5", self.join("two", paths=(), propose={"orders": "5"})[1]["question"])
         self.assertIn("Aquí: v3", self.join("two", paths=(), propose={"orders": "v3"})[1]["question"])
 
+    def test_a_reply_names_whole_versions(self):
+        for answer, same in (("Usar v3.1 en ambos", False), ("Usar v3-beta", False), ("Queda v3.", True)):
+            row = {"answer": answer}
+            self.assertEqual(question._chosen("v3", row), same, answer)
+        self.assertFalse(question._chosen("auto", {"answer": "Guardado semi-auto o automático"}))
+
+    def test_a_second_declaration_of_the_same_chat_is_compared_too(self):
+        self.join("one", paths=(), provide={"orders": "v1"})
+        actor, plan = self.join("two", paths=(), use={"orders": "v2"})
+        self.discuss(actor, self.case(plan), answer="Queda v1")
+        both = self.join("two", paths=(), use={"orders": "v1"}, propose={"orders": "v3"})[1]
+        self.assertIn("v3", both["question"])
+
+    def test_a_box_that_another_reply_settled_does_not_silence_its_chat(self):
+        self.join("one", paths=(), propose={"orders": "v1"})
+        actor, plan = self.join("two", paths=(), propose={"orders": "v2"})
+        self.thread("three", title="Tercera")
+        self.assertIn("question", self.join("three", paths=(), propose={"orders": "v3"})[1])
+        self.discuss(actor, self.case(plan), answer="Queda v3")
+        self.thread("four", title="Cuarta")
+        with patch("workmesh.mcp.question", return_value={}):
+            self.join("four", paths=("common.ts",))
+        later = self.join("three", paths=("common.ts",), propose={"orders": "v3"})[1]
+        self.assertIn("«Cuarta» también está cambiando common.ts", later["question"])
+
     def test_long_values_are_compared_whole(self):
         start = "guardar en cada cambio del carrito sin esperar a que nadie pulse "
         self.assertGreater(len(start), 60)
@@ -324,7 +349,7 @@ class QuestionTest(Conversations):
 
     def test_many_closed_chats_do_not_hide_the_one_that_asked(self):
         with patch("workmesh.mcp.question", return_value={}):
-            reader, _ = self.join("one")
+            self.join("one")
         actor, plan = self.join("two")
         self.thread("three", title="Tercera")
         self.join("three")
@@ -332,10 +357,10 @@ class QuestionTest(Conversations):
             row = dict(db.get(actor))
             marks = ",".join("?" * len(row))
             for i in range(140):
-                values = {**row, "id": f"{i:016x}", "status": "done", "seen": row["seen"] + 5}
+                values = {**row, "id": f"{i:016x}", "status": "done", "seen": row["seen"] - 5}
                 db.db.execute(f"INSERT INTO sessions({','.join(values)}) VALUES({marks})", [*values.values()])
-            for name in (reader, actor_id(db.repo, "claude", "three")):
-                db.db.execute("UPDATE sessions SET seen=seen+9 WHERE id=?", (name,))
+            db.db.execute("UPDATE sessions SET seen=seen-60 WHERE id=?", (actor,))
+            self.assertNotIn(actor, {s["id"] for s in db.sessions()})
         self.prompt("one")
         self.assertEqual(self.discuss(actor, self.case(plan))["next"], "ask")
 

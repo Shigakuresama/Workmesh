@@ -432,8 +432,9 @@ def discuss(db, actor, case, answer=None, concern=None, channel=None, speaker=No
         view = project_graphs(db, actors)
         if not view["coverage"]["discarded"]:
             item = matching(view["graph"])
-    if item and (box := asked(db, item, {n["id"]: n for n in actors})):
-        return settle(db, actor, box, answer, concern, channel, speaker, reopen=reopen)
+    box = item and asked(db, item, {n["id"]: n for n in actors})
+    if box and (settled := settle(db, actor, box[0], answer, concern, channel, speaker, reopen=reopen)):
+        return settled
     if item:
         return coordinate(
             db, actor, case, item, sessions, answer, concern, channel, speaker, reopen=reopen
