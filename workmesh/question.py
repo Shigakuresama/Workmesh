@@ -140,7 +140,9 @@ def _rows(db):
         "SELECT key,data FROM cache WHERE key GLOB ? AND seen>=? ORDER BY seen DESC",
         (PREFIX + "*", int(time.time()) - DAY),
     ).fetchall()
-    return {key[len(PREFIX) :]: json.loads(data) for key, data in found}
+    rows = [(key[len(PREFIX) :], json.loads(data)) for key, data in found]
+    # A reply settles its subject even if another box about it is still open.
+    return dict(sorted(rows, key=lambda row: "answer" not in row[1]))
 
 
 def _values(node, key):
@@ -459,7 +461,8 @@ def box(db, about):
     if kind == "choice":
         mine = _value(lead[0]["own"], key)
         theirs = [_value(peer, key) for peer in peers.values()]
-        values = list(dict.fromkeys(v for v in theirs if v != mine))[:2]
+        here, place = _values(lead[0]["own"], key), ("hay en el otro", "tiene este")
+        values = list(dict.fromkeys([*here, *(v for peer in peers.values() for v in _values(peer, key))]))
         there = theirs[0] if alone else ", ".join(f"{v} en {n}" for v, n in zip(theirs, names))
         both = named(sorted({e["item"] for e in about if e["kind"] == "overlap"}))
         return (
@@ -467,8 +470,9 @@ def box(db, about):
             + (f" Además, comparten {both}." if both else "")
             + " ¿Cuál vale?",
             [
-                (mine, "Lo que tiene este chat. Los demás se adaptan."),
-                *((value, "Lo que hay en el otro chat. Los demás se adaptan.") for value in values),
+                *(
+                    (value, f"Lo que {place[value in here]} chat. Los demás se adaptan.") for value in values[:3]
+                ),
                 ("Decidirlo después", "Todos siguen con lo demás y dejan esa parte quieta."),
             ],
         )

@@ -277,7 +277,8 @@ class QuestionTest(Conversations):
         actor, plan = self.join("two", paths=(), use={"orders": "v2"})
         self.discuss(actor, self.case(plan), answer="Queda v1")
         both = self.join("two", paths=(), use={"orders": "v1"}, propose={"orders": "v3"})[1]
-        self.assertIn("v3", both["question"])
+        options = self.call(both["question"])["questions"][0]["options"]
+        self.assertEqual([o["label"] for o in options], ["v1", "v3", "Decidirlo después"])
 
     def test_a_box_that_another_reply_settled_does_not_silence_its_chat(self):
         self.join("one", paths=(), propose={"orders": "v1"})
@@ -285,6 +286,9 @@ class QuestionTest(Conversations):
         self.thread("three", title="Tercera")
         self.assertIn("question", self.join("three", paths=(), propose={"orders": "v3"})[1])
         self.discuss(actor, self.case(plan), answer="Queda v3")
+        # The order of the two boxes does not matter, not even within one second.
+        with self.store() as db:
+            db.db.execute("UPDATE cache SET seen=seen-5 WHERE key=?", (question.PREFIX + self.case(plan),))
         self.thread("four", title="Cuarta")
         with patch("workmesh.mcp.question", return_value={}):
             self.join("four", paths=("common.ts",))
