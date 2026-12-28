@@ -344,7 +344,11 @@ class Store:
                 "AND key NOT GLOB 'discussion:*' AND key NOT GLOB 'delivery:*' AND key NOT GLOB 'question:*'"
             )
             if "exclude" in changes:
-                self.db.execute("DELETE FROM cache WHERE key GLOB 'question:*'")
+                asked = self.db.execute("SELECT key,data FROM cache WHERE key GLOB 'question:*'").fetchall()
+                self.db.executemany(
+                    "DELETE FROM cache WHERE key=?",
+                    [(k,) for k, data in asked if not all(map(self.visible, json.loads(data)["items"]))],
+                )
                 paths = self.db.execute(
                     "SELECT path FROM touches UNION SELECT source FROM declarations WHERE source != ''"
                 )

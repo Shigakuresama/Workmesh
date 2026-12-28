@@ -365,9 +365,17 @@ def _messages(
     # A question goes first and whole. The length limit only trims the rest.
     urgent, news, covered = [], "", set()
     changing = event in ("PreToolUse", "PostToolUse")
-    for entry in review(db, who, alerts, peers, deletes, claim=event in ASKING):
+    for entry in review(
+        db,
+        who,
+        alerts,
+        peers,
+        deletes,
+        claim=event in ASKING,
+        touched=set(touched) if changing else None,
+    ):
         items = {item for part in entry["about"] for item in part["items"]}
-        covered.update((part["peer"]["id"], item) for part in entry["about"] for item in part["items"])
+        covered.update(*(part["seen"] for part in entry["about"]))
         if entry["state"] == "asked" and due("asked:" + entry["id"], DAY, first=True):
             urgent.append(
                 f"asked {entry['id']}: the other conversation is asking its user about this part. "
@@ -471,7 +479,8 @@ def _messages(
     return "\n".join([*urgent, *lines]), told, ""
 
 
-def handle(client, payload, *, deliver=None):
+def handle(client, payload, *, deliver=None, arrived=None):
+    arrived = arrived or time.time()
     info, call = normalize(client, payload), ran(client, payload)
     # After a command the files on disk decide what changed, whatever its exit code says.
     if not info or (info["failed"] and not call) or not info["session"]:
@@ -499,7 +508,7 @@ def handle(client, payload, *, deliver=None):
     question = ask(payload) if first and not child and in_scope(info["cwd"]) else None
     base = Repo(info["cwd"])
     if call:
-        info["paths"] = changed(base, *call, Repo)
+        info["paths"] = changed(base, *call, arrived, Repo)
         if not info["paths"]:
             return {}
     lineage = lineage_id(base, client, info["session"])
@@ -731,7 +740,7 @@ def _record(db, who, client, info, lineage, pending):
     return render(client, event, context, notice)
 
 
-def run(client, data=None):
+def run(client, data=None, arrived=None):
     def timeout(*_):
         raise TimeoutError("Hook time budget exhausted")
 
@@ -754,7 +763,7 @@ def run(client, data=None):
         if len(data) <= INPUT_LIMIT:
             payload = json.loads(data)
             if isinstance(payload, dict):
-                output = handle(client, payload, deliver=write_reply)
+                output = handle(client, payload, deliver=write_reply, arrived=arrived)
     except (
         OSError,
         sqlite3.Error,

@@ -188,6 +188,10 @@ def text_coordination(action, data):
             f"  Desacuerdo de {actor} · {note}" + _tag(data.get("concern_origins", {}).get(actor))
             for actor, note in data.get("concerns", {}).items()
         )
+        out.extend(
+            f"  Desacuerdo de {'esta' if note['from'] == 'this conversation' else 'otra'} conversación · {note['note']}"
+            for note in data.get("objections", ())
+        )
         out.append("Continuar el trabajo independiente. El aviso no concede permisos.")
     else:
         out = [f"Workmesh · {data['id']} · {data['branch']} · {PHASES[data['status']]}"]

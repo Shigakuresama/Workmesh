@@ -17,7 +17,7 @@ from workmesh.mcp import dispatch
 from workmesh.question import reserve_delivery, routine
 from workmesh.report import text_coordination
 from workmesh.service import publish, session_nodes
-from workmesh.shell import writes
+from workmesh.shell import ran, writes
 from workmesh.state import Store, actor_id
 
 
@@ -146,6 +146,7 @@ class QuestionTest(Conversations):
         self.join("one")
         self.join("two")
         self.assertNotIn("exactly this input", self.prompt("two"))
+        self.shift("leased", 1000)
         self.shift("sent", 1000)
         self.assertIn("exactly this input", self.prompt("two"))
         self.assertNotIn("exactly this input", self.prompt("two"))
@@ -253,7 +254,8 @@ class QuestionTest(Conversations):
         self.discuss(other, self.case(plan), concern="Aquí no sirve")
         self.assertIn("Hay desacuerdo", self.prompt("two"))
         self.assertEqual(
-            self.discuss(actor, self.case(plan))["concerns"], {"the other conversation": "Aquí no sirve"}
+            self.discuss(actor, self.case(plan))["objections"],
+            [{"from": "the other conversation", "note": "Aquí no sirve"}],
         )
         self.assertEqual(self.discuss(actor, self.case(plan), reopen=True)["next"], "ask")
         self.assertEqual(self.discuss(actor, self.case(plan), answer="Otra cosa")["next"], "answered")
@@ -276,8 +278,89 @@ class QuestionTest(Conversations):
     def test_two_edits_at_once_are_held_only_once(self):
         self.join("one")
         _, plan = self.join("two")
+        self.shift("leased", 5)
+        self.shift("sent", 5)
         with self.store() as db:
             self.assertEqual([reserve_delivery(db, self.case(plan), hold=True) for _ in "ab"], [True, False])
+        # The hook that reserved it was stopped before it could answer.
+        for field in ("leased", "held", "sent"):
+            self.shift(field, 60)
+        with self.store() as db:
+            self.assertTrue(reserve_delivery(db, self.case(plan), hold=True))
+
+    def test_a_chat_closed_without_a_reply_leaves_the_question_to_the_rest(self):
+        with patch("workmesh.mcp.question", return_value={}):
+            self.join("one")
+            self.join("two")
+        self.thread("three", title="Tercera")
+        self.assertIn("question", self.join("three")[1])
+        self.assertIn("«Tercera» ya está preguntando", self.prompt("two"))
+        self.settle("three", time.time() + 1)
+        heard = self.prompt("two")
+        self.assertIn("exactly this input", heard)
+        self.assertNotIn("Tercera", heard)
+
+    def test_an_unrelated_edit_reserves_nothing(self):
+        self.join("one", paths=("common.ts",))
+        self.thread("late", title="Tarde")
+        handle("claude", event(self.root, "claude", "late", "SessionStart"))
+        with self.store() as db, patch("workmesh.mcp.question", return_value={}):
+            actor = actor_id(db.repo, "claude", "late")
+            dispatch(db, "workmesh_plan", {"actor": actor, "title": "Late work", "paths": ["common.ts"]})
+        self.edit("late", "unrelated.ts")
+        with self.store() as db:
+            self.assertEqual(question._rows(db), {})
+        self.assertTrue(self.held(self.edit("late")))
+
+    def test_a_reply_is_never_lost_as_undelivered(self):
+        other, _ = self.join("one")
+        actor, plan = self.join("two")
+        self.discuss(actor, self.case(plan), answer="Seguir")
+        self.shift("at", 3600, drop=("sent",))
+        self.prompt("one")
+        self.assertEqual(self.discuss(other, self.case(plan))["answer"], "Seguir")
+
+    def test_a_deletion_only_answers_for_its_own_files(self):
+        self.join("one", paths=("common.ts", "more.ts"))
+        request = event(self.root, "codex", "two", "PreToolUse", "common.ts", True)
+        held = handle("codex", request)["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertNotIn("more.ts", held)
+        with self.store() as db:
+            actor = actor_id(db.repo, "codex", "two")
+        self.discuss(actor, self.case({"question": held}), answer="No borrarlo todavía")
+        self.assertTrue(self.held(self.edit("two", "more.ts", "codex")))
+
+    def test_a_peer_with_files_in_two_worktrees(self):
+        tree = self.tree()
+        self.join("one", paths=("common.ts",))
+        with closing(Store(Repo(tree))) as db:
+            publish(db, "claude", "one", title="Other half", paths=["more.ts"])
+            lineage = question.json.loads(db.db.execute("SELECT details FROM sessions LIMIT 1").fetchone()[0])
+            db.db.execute("UPDATE sessions SET details=?", (json.dumps({"lineage": lineage["lineage"]}),))
+        for path in ("common.ts", "more.ts"):
+            self.edit("two", path, "codex")
+        patch_text = "*** Begin Patch\n*** Delete File: common.ts\n*** Delete File: more.ts\n*** End Patch"
+        request = event(self.root, "codex", "two", "PreToolUse", "common.ts", True)
+        request["tool_input"]["command"] = patch_text
+        self.assertIn("va a borrar common.ts, more.ts", json.dumps(handle("codex", request), ensure_ascii=False))
+
+    def test_a_case_settled_by_hand_is_not_asked_again(self):
+        self.join("one", paths=(), propose={"orders": "v1"})
+        with patch("workmesh.mcp.question", return_value={}), self.store() as db:
+            handle("claude", event(self.root, "claude", "two", "SessionStart"))
+            actor = actor_id(db.repo, "claude", "two")
+            args = {"actor": actor, "title": "By hand", "propose": {"orders": "v2"}}
+            ordinary = dispatch(db, "workmesh_plan", args)["related"][0]["case"]
+        self.assertEqual(self.discuss(actor, ordinary)["next"], "ask")
+        self.discuss(actor, ordinary, answer="v2")
+        self.assertNotIn("question", self.join("two", paths=(), propose={"orders": "v2"})[1])
+
+    def test_a_retry_with_another_name_keeps_the_first_author(self):
+        self.join("one")
+        actor, plan = self.join("two")
+        self.discuss(actor, self.case(plan), answer="Seguir", speaker="Ana", channel="mobile")
+        again = self.discuss(actor, self.case(plan), answer="Seguir", speaker="Luis", channel="web")
+        self.assertEqual(again["answer_origin"]["speaker"], "Ana")
 
     def test_old_plans_do_not_ask_from_either_side(self):
         self.join("one")
@@ -315,6 +398,9 @@ class QuestionTest(Conversations):
         self.join("one")
         actor, plan = self.join("two")
         with self.store() as db:
+            db.configure({"exclude": ["unrelated.ts"]})
+        self.assertEqual(self.discuss(actor, self.case(plan))["next"], "ask")
+        with self.store() as db:
             db.configure({"exclude": ["common.ts"]})
         with self.assertRaises(ValueError):
             self.discuss(actor, self.case(plan))
@@ -338,6 +424,7 @@ class QuestionTest(Conversations):
                 "tool_response": {"stdout": "error: a later step failed"},
                 "duration_ms": lasted,
             },
+            arrived=time.time() + 0.2,
         )
 
     def test_a_command_never_takes_what_it_did_not_write(self):
@@ -346,6 +433,16 @@ class QuestionTest(Conversations):
         os.utime(file, (time.time() - 20,) * 2)
         self.assertEqual(self.shell("two", "python --version"), {})
         self.assertIn("block", str(self.shell("two", "python slow.py", lasted=60_000)))
+        self.assertEqual(ran("claude", self.payload("python x.py", lasted=10**334))[1], 0)
+
+    @staticmethod
+    def payload(command, lasted):
+        return {
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_input": {"command": command},
+            "duration_ms": lasted,
+        }
 
     def test_a_command_that_fails_can_still_have_changed_a_file(self):
         self.join("one")

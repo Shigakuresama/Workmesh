@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import os
 import re
-import time
 from pathlib import Path
 
 SHELLS = ("Bash", "PowerShell")
-# From the end of a command until this check, with a slow start of the hook.
-SLACK = 3
+# From the end of a command until its hook starts.
+SLACK = 1
 # Deliberately broad. A false match costs one status check, and a miss hides somebody's work.
 WRITES = re.compile(
     r"(?<![0-9&=-])>{1,2}(?!\s*(?:/dev/null|&|\())"
@@ -32,7 +31,7 @@ def ran(client, payload):
     command, lasted = payload["tool_input"].get("command"), payload.get("duration_ms")
     if not isinstance(command, str) or not writes(command):
         return None
-    return command, lasted / 1000 if isinstance(lasted, (int, float)) and lasted > 0 else 0
+    return command, lasted / 1000 if isinstance(lasted, (int, float)) and 0 < lasted < 1e9 else 0
 
 
 def _roots(repo, command):
@@ -49,17 +48,17 @@ def _roots(repo, command):
     return list(dict.fromkeys([*named[:2], repo.root]))
 
 
-def changed(repo, command, lasted, load):
-    """Uncommitted files written while the command ran, newest first. Older changes keep no author."""
-    found, now = [], time.time()
+def changed(repo, command, lasted, arrived, load):
+    """Uncommitted files written while the command ran, newest first. Other changes keep no author."""
+    found = []
     for root in _roots(repo, command):
         for name, state in (repo if root == repo.root else load(root)).dirty(timeout=0.5).items():
             if "D" in state:
                 continue
             try:
-                age = now - (root / name).stat().st_mtime
+                age = arrived - (root / name).stat().st_mtime
             except OSError:
                 continue
-            if -SLACK <= age <= lasted + SLACK:
+            if 0 <= age <= lasted + SLACK:
                 found.append((age, str(root / name)))
     return [path for _, path in sorted(found)[:24]]

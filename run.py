@@ -4,6 +4,9 @@
 import json
 import os
 import sys
+import time
+
+ARRIVED = time.time()
 
 sys.dont_write_bytecode = True
 if os.name == "nt":
@@ -39,7 +42,7 @@ def main():
                 return 0
             from workmesh.hook import run
 
-            run(args[1], data)
+            run(args[1], data, ARRIVED)
         except (
             ImportError,
             SyntaxError,

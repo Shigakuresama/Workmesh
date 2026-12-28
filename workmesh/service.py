@@ -394,7 +394,7 @@ def question(db, actor):
     if actor not in by_id:
         return {}
     # Paths and declarations are enough here. The semantic scan never opens a box.
-    alerts = evaluate(actors, actor, limit=48, budget=0, focused_only=True)["alerts"]
+    alerts = advise(db, evaluate(actors, actor, limit=48, budget=0, focused_only=True)["alerts"], actors)
     entry = next((e for e in review(db, actor, alerts, by_id) if e["state"] == "ask"), None)
     if not entry or not reserve_delivery(db, entry["id"]):
         return {}
