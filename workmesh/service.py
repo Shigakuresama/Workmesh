@@ -11,6 +11,7 @@ from .git import GitError, Repo, valid_ref
 from .intent import branch_notes, references, topic_terms
 from .origins import source as input_source
 from .privacy import current_stamp, digest, label, public_note, safe_path
+from .question import order, review, settle
 from .snapshot import _ref_node, describe, snapshot
 from .state import KINDS, actor_id
 
@@ -386,8 +387,22 @@ def feedback(db, actor):
     ]
 
 
+def question(db, actor):
+    """The box that this plan makes necessary, ready for the agent's own question tool."""
+    _, actors, _, _ = session_nodes(db)
+    by_id = {n["id"]: n for n in actors}
+    if actor not in by_id:
+        return {}
+    # Paths and declarations are enough here. The semantic scan never opens a box.
+    alerts = evaluate(actors, actor, limit=48, budget=0, focused_only=True)["alerts"]
+    entry = next((e for e in review(db, actor, alerts, by_id) if e["state"] == "ask"), None)
+    return {"question": order(db, actor, by_id[actor]["type"], entry)} if entry else {}
+
+
 def discuss(db, actor, case, answer=None, concern=None, channel=None, speaker=None, *, reopen=False):
     """Only current participants can coordinate. Do not block SQLite while reading Git."""
+    if concern is None and not reopen and (settled := settle(db, actor, case, answer)):
+        return settled
     if not db.config.get("enabled", True) or not db.own(actor):
         raise ValueError("Use a current session in an enabled project")
     sessions, actors, _, _ = session_nodes(db)

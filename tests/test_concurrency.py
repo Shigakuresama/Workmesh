@@ -110,7 +110,8 @@ class ConcurrencyTest(Project):
         result = launch(
             self.root, "codex", event(self.root, "codex", "actor", "PreToolUse", "common.ts", True)
         )
-        self.assertNotIn("permissionDecision", json.dumps(result))
+        self.assertNotIn('"allow"', json.dumps(result))
+        self.assertIn("va a borrar common.ts", json.dumps(result, ensure_ascii=False))
         self.assertEqual((self.root / "common.ts").read_text(), "new by user")
 
     def test_parallel_branches_independent_commits_and_incoming_base(self):

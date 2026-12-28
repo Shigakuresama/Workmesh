@@ -15,6 +15,8 @@ TIMEOUT = 3
 
 CODEX_EDIT_MATCHER = "^(apply_patch|Edit|MultiEdit|Write|NotebookEdit)$"
 CLAUDE_EDIT_MATCHER = "^(Edit|MultiEdit|Write|NotebookEdit)$"
+# Claude changes most files from the terminal, so its commands are checked afterwards.
+CLAUDE_CHANGE_MATCHER = "^(Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell)$"
 ANTIGRAVITY_EDIT_MATCHER = (
     "^(write_file|edit_file|write_to_file|replace_file_content|"
     "multi_replace_file_content|create_file|file_write|delete_file|"
@@ -443,6 +445,21 @@ def render(client: str, event: str, context: str, notice: str = "") -> dict[str,
     return {}
 
 
+def hold(client: str, event: str, reason: str) -> dict[str, Any]:
+    """Stop the agent once, before or after one change, in the client's native schema."""
+    if event == "PostToolUse":
+        return {"decision": "block", "reason": reason}
+    if client == "antigravity":
+        return {"decision": "deny", "reason": reason}
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }
+    }
+
+
 def registration(client: str, command: str) -> dict[str, Any]:
     """Return event hook entries without the outer client wrapper object."""
     if not isinstance(client, str) or client not in CLIENTS:
@@ -467,7 +484,7 @@ def registration(client: str, command: str) -> dict[str, Any]:
             "SessionStart": [{"hooks": [handler()]}],
             "UserPromptSubmit": [{"hooks": [handler()]}],
             "PreToolUse": [{"matcher": CLAUDE_EDIT_MATCHER, "hooks": [handler()]}],
-            "PostToolUse": [{"matcher": CLAUDE_EDIT_MATCHER, "hooks": [handler()]}],
+            "PostToolUse": [{"matcher": CLAUDE_CHANGE_MATCHER, "hooks": [handler()]}],
             "SessionEnd": [{"hooks": [handler()]}],
         }
 

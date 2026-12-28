@@ -290,6 +290,13 @@ class Store:
 
         return conversations(self.repo, time.time() - self.ttl)
 
+    @cached_property
+    def delegated(self):
+        """Conversations that another one started to help it. Whoever started them talks to the person."""
+        from .threads import delegates
+
+        return delegates(self.repo, time.time() - DAY)
+
     def phase(self, row, now):
         """T3 knows when a conversation closes. Elsewhere only a long silence tells."""
         info = row["details"]
@@ -333,7 +340,7 @@ class Store:
             # contains source code, and changing a setting cannot settle a dispute.
             self.db.execute(
                 "DELETE FROM cache WHERE key NOT IN ('config','pruned','pulls','index-version','sanitized-lexer') "
-                "AND key NOT GLOB 'discussion:*' AND key NOT GLOB 'delivery:*'"
+                "AND key NOT GLOB 'discussion:*' AND key NOT GLOB 'delivery:*' AND key NOT GLOB 'question:*'"
             )
             if "exclude" in changes:
                 paths = self.db.execute(

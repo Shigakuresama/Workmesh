@@ -1,0 +1,62 @@
+"""Changes made with terminal commands. No edit tool reports them, so the files on disk have to."""
+
+from __future__ import annotations
+
+import os
+import re
+import time
+from pathlib import Path
+
+SHELLS = ("Bash", "PowerShell")
+RECENT = 600
+# Deliberately broad. A false match costs one status check, and a miss hides somebody's work.
+WRITES = re.compile(
+    r"(?<![0-9&=-])>{1,2}(?!\s*(?:/dev/null|&|\())"
+    r"|\b(?:sed|perl)\b[^|;\n]*\s-\w*i"
+    r"|\b(?:tee|patch|cp|mv|python[\d.]*|node|npx|npm|bash|sh|Set-Content|Out-File|Add-Content)\b"
+    r"|\bgit\s+(?:-C\s+\S+\s+)?(?:apply|mv|restore|checkout|stash)\b"
+)
+
+
+def writes(command):
+    return bool(WRITES.search(command))
+
+
+def ran(client, payload):
+    """The command of a finished terminal call. It is searched for paths here and never stored."""
+    if client != "claude" or payload.get("hook_event_name") != "PostToolUse":
+        return None
+    if payload.get("tool_name") not in SHELLS or not isinstance(payload.get("tool_input"), dict):
+        return None
+    command = payload["tool_input"].get("command")
+    return command if isinstance(command, str) and writes(command) else None
+
+
+def _roots(repo, command):
+    """The worktrees a command names, longest path first, and then the current one."""
+    text = re.sub(r"(?<![\w.:])/([a-zA-Z])/", r"\1:/", re.sub(r"\\+", "/", command))
+    text = re.sub(r"~(?=/)|\$HOME\b|\$\{HOME\}", lambda _: Path.home().as_posix(), text)
+    text = os.path.normcase(text).replace("\\", "/")
+    roots = sorted((w["root"] for w in repo.worktrees), key=lambda root: -len(str(root)))
+    named = [
+        root
+        for root in roots
+        if re.search(re.escape(os.path.normcase(str(root)).replace("\\", "/")) + r"(?![\w.-])", text)
+    ]
+    return list(dict.fromkeys([*named[:2], repo.root]))
+
+
+def changed(repo, command, load):
+    """Files with uncommitted changes that were written in the last minutes, newest first."""
+    found, now = [], time.time()
+    for root in _roots(repo, command):
+        for name, state in (repo if root == repo.root else load(root)).dirty(timeout=0.5).items():
+            if "D" in state:
+                continue
+            try:
+                age = now - (root / name).stat().st_mtime
+            except OSError:
+                continue
+            if -5 <= age <= RECENT:
+                found.append((age, str(root / name)))
+    return [path for _, path in sorted(found)[:24]]

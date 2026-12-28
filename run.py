@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Entry point. Installed launchers use isolated Python without site packages."""
 
+import json
 import os
 import sys
 
@@ -12,13 +13,33 @@ if os.name == "nt":
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 
 
+INPUT_LIMIT = 2 << 20
+
+
+def quiet(data):
+    """Most terminal commands only read. They leave here, before Git or the ledger load."""
+    if b"PostToolUse" not in data or len(data) > INPUT_LIMIT:
+        return False
+    from workmesh.shell import SHELLS, ran
+
+    try:
+        payload = json.loads(data)
+        return payload["tool_name"] in SHELLS and not ran("claude", payload)
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return False
+
+
 def main():
     args = sys.argv[1:]
     if args[:1] == ["hook"]:
         try:
+            data = sys.stdin.buffer.read(INPUT_LIMIT + 1)
+            if quiet(data):
+                print("{}")
+                return 0
             from workmesh.hook import run
 
-            run(args[1])
+            run(args[1], data)
         except (
             ImportError,
             SyntaxError,

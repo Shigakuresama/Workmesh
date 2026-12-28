@@ -425,7 +425,7 @@ class CoordinationTest(Project):
         for source in ("unstaged.ts", "staged.ts", "new.ts", "closed.ts"):
             with self.subTest(source=source):
                 result = self.hook("new", "PreToolUse", source)
-                known = "dejó esta versión" if source == "closed.ts" else "Se desconoce el autor"
+                known = "terminó y dejó cambios" if source == "closed.ts" else "Se desconoce el autor"
                 self.assertIn(known, result["systemMessage"])
                 self.assertNotIn("same-file", str(result))
                 self.assertNotIn("permissionDecision", str(result))

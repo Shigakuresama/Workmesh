@@ -20,6 +20,13 @@ FROM orchestration_v2_projection_threads t
 JOIN orchestration_v2_projection_provider_threads p ON p.provider_thread_id = t.active_provider_thread_id
 WHERE closed IS NULL OR closed > ?
 """
+DELEGATED = """
+SELECT p.driver, json_extract(p.payload_json, '$.nativeThreadRef.nativeId')
+FROM orchestration_v2_projection_threads t
+JOIN orchestration_v2_projection_provider_threads p ON p.provider_thread_id = t.active_provider_thread_id
+WHERE t.updated_at > ? AND (json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+ OR json_extract(t.payload_json, '$.lineage.sideChat') = 1)
+"""
 # A side chat or a subagent belongs to another conversation of the list.
 OPEN = """
 SELECT t.thread_id, t.title, t.updated_at, p.driver,
@@ -50,6 +57,20 @@ def conversations(repo, since):
     return {
         lineage_id(repo, DRIVERS[driver], session): _moment(closed)
         for driver, session, closed in rows
+        if driver in DRIVERS and isinstance(session, str)
+    }
+
+
+def titles(repo):
+    """What a person reads in T3 for each open conversation."""
+    return {t["lineage"]: t["title"] for t in open_threads(repo) if t["lineage"]}
+
+
+def delegates(repo, since):
+    """Subagents and side chats that T3 runs as conversations of their own."""
+    return {
+        lineage_id(repo, DRIVERS[driver], session)
+        for driver, session in _read(DELEGATED, datetime.fromtimestamp(since, timezone.utc).isoformat())
         if driver in DRIVERS and isinstance(session, str)
     }
 

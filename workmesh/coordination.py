@@ -504,14 +504,15 @@ def notice_key(item, by_id):
     return digest(code, item["b"], item["evidence"], sorted(item["files"]), versions)
 
 
-def banner(item, by_id):
-    """Only constants and pseudonymous session identifiers cross the hook boundary."""
+def banner(item, by_id, titles):
+    """Constants, and the title that T3 shows for each conversation, or its identifier without one."""
 
     def session(actor):
         node = by_id[actor]
         if node["kind"] != "session":
             return "otra referencia del proyecto"
-        return CLIENT.get(node["type"], "Sesión") + " " + actor[:6]
+        title = titles.get(node["details"].get("lineage"))
+        return f"«{title}»" if title else CLIENT.get(node["type"], "Sesión") + " " + actor[:6]
 
     advice = {
         "inform": "Revisar y continuar con los cambios compatibles.",

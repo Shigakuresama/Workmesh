@@ -13,14 +13,16 @@ from contextlib import ExitStack, closing, nullcontext
 from pathlib import Path
 
 from . import cli_command
-from .adapters import normalize, render
+from .adapters import hold, normalize, render
 from .analysis import LIVE, evaluate
 from .coordination import CLIENT, LEASE, advise, alias_for, banner, notice_key
 from .git import GitError, Repo
 from .origins import CHANNELS, ask, capture, shown
 from .privacy import current_stamp, digest, encode, safe_path
+from .question import decided, named, order, peer_name, review
 from .service import paths_in, reconcile, session_nodes
 from .snapshot import QUICK_FILES, _ref_node, describe, snapshot, tree_state
+from .shell import changed, ran
 from .state import (
     DAY,
     FINAL,
@@ -30,8 +32,10 @@ from .state import (
     in_scope,
     lineage_id,
 )
+from .threads import titles
 
 INPUT_LIMIT = 2 << 20
+ASKING = ("UserPromptSubmit", "PreInvocation", "PreToolUse", "PostToolUse")
 FRESH = 45
 
 
@@ -218,15 +222,18 @@ def _past_author(db, who, versions, lineage):
     return found
 
 
-def _messages(db, who, event, own, changed, pending, deletes, latest_input=None, *, unverified=False):
+def _messages(
+    db, who, event, own, changed, pending, deletes, latest_input=None, *, unverified=False, touched=frozenset()
+):
+    """Context for the agent, a line for the person, and why this edit has to wait for a question."""
     repo = db.repo
     launch = cli_command()
     lines = []
 
-    def due(key, seconds=900):
+    def due(key, seconds=900, *, first=False):
         if not db.notice_due(who, key, seconds):
             return False
-        pending.append((len(lines), key, seconds))
+        pending.append((-1 if first else len(lines), key, seconds))
         return True
 
     _, actors, _, _ = session_nodes(db)
@@ -353,8 +360,33 @@ def _messages(db, who, event, own, changed, pending, deletes, latest_input=None,
             lines.append("base-changed: compare the updated local base before integration.")
     nodes = reconcile(actors, observed)
     peers = {n["id"]: n for n in nodes}
-    findings = evaluate(nodes, who, limit=12, budget=1400, focused_only=True)
+    findings = evaluate(nodes, who, limit=24, budget=1400, focused_only=True)
     alerts = advise(db, findings["alerts"], nodes)
+    # A question goes first and whole. The length limit only trims the rest.
+    urgent, news, covered = [], "", set()
+    for entry in review(db, who, alerts, peers, deletes, claim=event in ASKING):
+        covered |= entry["covers"]
+        if entry["state"] == "asked" and due("asked:" + entry["id"], DAY, first=True):
+            urgent.append(
+                f"asked {entry['id']}: the other conversation is asking its user about this part. "
+                "Leave it as it is and go on with the rest."
+            )
+            news = f"Workmesh · {peer_name(db, entry)} ya está preguntando cómo seguir con {named(entry)}."
+        if entry["state"] != "ask" or event not in ASKING:
+            continue
+        if event not in ("PreToolUse", "PostToolUse"):
+            if due("box:" + entry["id"], first=True):
+                urgent.append(order(db, who, own["client"], entry))
+        elif entry["kind"] == "choice" or touched & {item for _, item in entry["covers"]}:
+            if due("held:" + entry["id"], DAY, first=True):
+                return "", "", order(db, who, own["client"], entry, event)
+    for row in decided(db, who, peers):
+        if due("decided:" + digest(row["id"], row["answer"]), DAY, first=True):
+            urgent.append(
+                f"decided {row['id']}: the user already decided this in the other conversation. Read it with "
+                f'workmesh_discuss (actor "{who}", case "{row["id"]}"), follow it and tell the user in one line.'
+            )
+            news = f"Workmesh · En {peer_name(db, row)} ya se decidió cómo seguir con {named(row)}."
     # Keep evidence of outside edits first. Put the action before the optional
     # introduction, and only acknowledge notices that fit in the final reply.
     prior = lines[priority:]
@@ -378,7 +410,7 @@ def _messages(db, who, event, own, changed, pending, deletes, latest_input=None,
                 next="clarify" if alert["next"] == "inform" else alert["next"],
             )
         code, peer, step = alert["code"], alert["b"], alert["next"]
-        if code == "import" or len(lines) >= priority + 3:
+        if code == "import" or len(lines) >= priority + 3 or (peer, alert["evidence"]) in covered:
             continue
         key = notice_key(alert, peers)
         ttl = DAY if code in ("same-file", "same-path", "directory-overlap") else min(LEASE, db.ttl)
@@ -393,7 +425,7 @@ def _messages(db, who, event, own, changed, pending, deletes, latest_input=None,
             continue
         lines.append(f"{step} {code} [{peer}]{case} · {alert['action']}.")
         if step not in ("continue", "review") and not notice:
-            notice = banner(alert, peers)
+            notice = banner(alert, peers, titles(db.repo))
         inspect_graph |= code in {"alias-review", "api-review"}
     if lines:
         command = "status --deep" if inspect_graph else "status"
@@ -421,13 +453,17 @@ def _messages(db, who, event, own, changed, pending, deletes, latest_input=None,
     if not notice and changed_notice and any(line.startswith("source-changed") for line in lines):
         notice = "Workmesh · El archivo cambió fuera de esta operación. Confirmar el contenido antes de editar. Se desconoce el autor."
     elif not notice and author and any(author in line for line in lines):
-        notice = f"Workmesh · {CLIENT.get(client, 'Sesión')} {author[:6]} dejó esta versión del archivo y ya no está activa. Releer y conservar sus cambios."
-    return "\n".join(lines), "" if child else "\n".join(filter(None, (_arrival(own, latest_input), notice)))
+        title = titles(db.repo).get(json.loads(db.get(author)["details"]).get("lineage"))
+        name = f"«{title}»" if title else f"{CLIENT.get(client, 'Sesión')} {author[:6]}"
+        notice = f"Workmesh · {name} terminó y dejó cambios en este archivo. Releer y conservar sus cambios."
+    told = "" if child else "\n".join(filter(None, (_arrival(own, latest_input), news, notice)))
+    return "\n".join([*urgent, *lines]), told, ""
 
 
 def handle(client, payload, *, deliver=None):
-    info = normalize(client, payload)
-    if not info or info["failed"] or not info["session"]:
+    info, command = normalize(client, payload), ran(client, payload)
+    # After a command the files on disk decide what changed, whatever its exit code says.
+    if not info or (info["failed"] and not command) or not info["session"]:
         return {}
     event = info["event"]
     if event not in {
@@ -449,6 +485,10 @@ def handle(client, payload, *, deliver=None):
     )
     question = ask(payload) if first and not child and in_scope(info["cwd"]) else None
     base = Repo(info["cwd"])
+    if command:
+        info["paths"] = changed(base, command, Repo)
+        if not info["paths"]:
+            return {}
     lineage = lineage_id(base, client, info["session"])
     if child:
         root_session = info["session"][: -len(subagent) - 1]
@@ -460,6 +500,8 @@ def handle(client, payload, *, deliver=None):
             if not db.config.get("enabled", True):
                 return {}
             who = actor_id(repo, client, info["session"])
+            if command:
+                scoped["paths"] = _unrecorded(db, scoped["paths"])
             if event == "SessionEnd":
                 # T3 stops the process of a quiet conversation and starts it again with the next message.
                 if db.is_open(lineage):
@@ -479,8 +521,12 @@ def handle(client, payload, *, deliver=None):
                     scoped["continuation"] = True
             pending = []
             reply = _record(db, who, client, scoped, lineage, pending)
-            if reply.get("hookSpecificOutput", {}).get("permissionDecision") == "deny":
-                return reply
+            if (
+                "decision" in reply
+                or reply.get("hookSpecificOutput", {}).get("permissionDecision") == "deny"
+            ):
+                selected = (db, who, reply, pending)
+                break
             if reply and (
                 not selected or ("systemMessage" in reply and "systemMessage" not in selected[2])
             ):
@@ -497,6 +543,21 @@ def handle(client, payload, *, deliver=None):
                 for _, key, seconds in pending:
                     db.notify_once(who, key, seconds)
         return reply
+
+
+def _unrecorded(db, paths):
+    """Leave out the versions that a session already recorded here, whoever wrote them."""
+    known = {
+        (row["path"], json.loads(row["meta"]).get("stamp"))
+        for row in db.db.execute(
+            "SELECT t.path,t.meta FROM touches t JOIN sessions s ON s.id=t.actor "
+            "WHERE s.tree=? AND t.mode='edit'",
+            (db.repo.tid,),
+        )
+    }
+    names = paths_in(db, paths, cwd=db.repo.cwd, strict=False)
+    fresh = [name for name in names if (name, current_stamp(db.repo.root, name)) not in known]
+    return [str(db.repo.root / name) for name in fresh]
 
 
 def _hook_path(root, full):
@@ -624,19 +685,35 @@ def _record(db, who, client, info, lineage, pending):
         if event in ("PreToolUse", "PostToolUse"):
             if changed:
                 _deferred_changes(db, who, changed)
+            if event == "PreToolUse":
+                # Only a hold reaches the agent here. The rest waits for the next invocation.
+                notices = []
+                _, _, held = _messages(db, who, event, row, [], notices, deletes, touched=set(files))
+                if held:
+                    pending.extend(n for n in notices if n[1].startswith("held:"))
+                    return hold(client, event, held)
             return {}
         if event == "PreInvocation":
             changed = _deferred_changes(db, who)
-    return render(
-        client,
+    context, notice, held = _messages(
+        db,
+        who,
         event,
-        *_messages(
-            db, who, event, row, changed, pending, deletes, info.get("input"), unverified=unverified
-        ),
+        row,
+        changed,
+        pending,
+        deletes,
+        info.get("input"),
+        unverified=unverified,
+        touched=set(files),
     )
+    if held:
+        pending[:] = [n for n in pending if n[1].startswith("held:")]
+        return hold(client, event, held)
+    return render(client, event, context, notice)
 
 
-def run(client):
+def run(client, data=None):
     def timeout(*_):
         raise TimeoutError("Hook time budget exhausted")
 
@@ -654,7 +731,8 @@ def run(client):
         sent = True
 
     try:
-        data = sys.stdin.buffer.read(INPUT_LIMIT + 1)
+        if data is None:
+            data = sys.stdin.buffer.read(INPUT_LIMIT + 1)
         if len(data) <= INPUT_LIMIT:
             payload = json.loads(data)
             if isinstance(payload, dict):
