@@ -13,13 +13,13 @@ from contextlib import ExitStack, closing, nullcontext
 from pathlib import Path
 
 from . import cli_command
-from .adapters import hold, normalize, render
+from .adapters import after_failure, hold, normalize, render
 from .analysis import LIVE, evaluate
 from .coordination import CLIENT, LEASE, advise, alias_for, banner, notice_key
 from .git import GitError, Repo
 from .origins import CHANNELS, ask, capture, shown
 from .privacy import current_stamp, digest, encode, safe_path
-from .question import decided, named, order, peer_name, review
+from .question import decided, delivered, named, order, peer_names, reserve_delivery, review, subject
 from .service import paths_in, reconcile, session_nodes
 from .snapshot import QUICK_FILES, _ref_node, describe, snapshot, tree_state
 from .shell import changed, ran
@@ -364,29 +364,40 @@ def _messages(
     alerts = advise(db, findings["alerts"], nodes)
     # A question goes first and whole. The length limit only trims the rest.
     urgent, news, covered = [], "", set()
+    changing = event in ("PreToolUse", "PostToolUse")
     for entry in review(db, who, alerts, peers, deletes, claim=event in ASKING):
-        covered |= entry["covers"]
+        items = {item for part in entry["about"] for item in part["items"]}
+        covered.update((part["peer"]["id"], item) for part in entry["about"] for item in part["items"])
         if entry["state"] == "asked" and due("asked:" + entry["id"], DAY, first=True):
             urgent.append(
                 f"asked {entry['id']}: the other conversation is asking its user about this part. "
                 "Leave it as it is and go on with the rest."
             )
-            news = f"Workmesh · {peer_name(db, entry)} ya está preguntando cómo seguir con {named(entry)}."
+            other, what = subject(db, entry)
+            news = f"Workmesh · {other} ya está preguntando cómo seguir con {what}."
         if entry["state"] != "ask" or event not in ASKING:
             continue
-        if event not in ("PreToolUse", "PostToolUse"):
-            if due("box:" + entry["id"], first=True):
-                urgent.append(order(db, who, own["client"], entry))
-        elif entry["kind"] == "choice" or touched & {item for _, item in entry["covers"]}:
-            if due("held:" + entry["id"], DAY, first=True):
-                return "", "", order(db, who, own["client"], entry, event)
+        if changing and entry["about"][0]["kind"] != "choice" and not touched & items:
+            continue
+        if not reserve_delivery(db, entry["id"], hold=changing):
+            continue
+        pending.append((-1, "sent:" + entry["id"], DAY))
+        text = order(db, who, own["client"], entry, event if changing else "")
+        if changing:
+            return "", "", text
+        urgent.append(text)
     for row in decided(db, who, peers):
-        if due("decided:" + digest(row["id"], row["answer"]), DAY, first=True):
+        if due("decided:" + digest(row["id"], row["answer"], row.get("concerns")), DAY, first=True):
+            step = "objected to this reply" if row["contested"] else "already decided this"
             urgent.append(
-                f"decided {row['id']}: the user already decided this in the other conversation. Read it with "
-                f'workmesh_discuss (actor "{who}", case "{row["id"]}"), follow it and tell the user in one line.'
+                f"{'contested' if row['contested'] else 'decided'} {row['id']}: the user {step} in the other "
+                f'conversation. Read it with workmesh_discuss (actor "{who}", case "{row["id"]}"), take it '
+                "into account and tell the user in one line."
             )
-            news = f"Workmesh · En {peer_name(db, row)} ya se decidió cómo seguir con {named(row)}."
+            other = " y ".join(peer_names(db, row["peers"])) or "otra conversación"
+            news = f"Workmesh · En {other} ya se decidió cómo seguir con {named(row['items'])}."
+            if row["contested"]:
+                news = f"Workmesh · Hay desacuerdo con {other} sobre {named(row['items'])}."
     # Keep evidence of outside edits first. Put the action before the optional
     # introduction, and only acknowledge notices that fit in the final reply.
     prior = lines[priority:]
@@ -461,10 +472,12 @@ def _messages(
 
 
 def handle(client, payload, *, deliver=None):
-    info, command = normalize(client, payload), ran(client, payload)
+    info, call = normalize(client, payload), ran(client, payload)
     # After a command the files on disk decide what changed, whatever its exit code says.
-    if not info or (info["failed"] and not command) or not info["session"]:
+    if not info or (info["failed"] and not call) or not info["session"]:
         return {}
+    if call:
+        info["event"] = "PostToolUse"
     event = info["event"]
     if event not in {
         "PreInvocation",
@@ -485,8 +498,8 @@ def handle(client, payload, *, deliver=None):
     )
     question = ask(payload) if first and not child and in_scope(info["cwd"]) else None
     base = Repo(info["cwd"])
-    if command:
-        info["paths"] = changed(base, command, Repo)
+    if call:
+        info["paths"] = changed(base, *call, Repo)
         if not info["paths"]:
             return {}
     lineage = lineage_id(base, client, info["session"])
@@ -500,7 +513,7 @@ def handle(client, payload, *, deliver=None):
             if not db.config.get("enabled", True):
                 return {}
             who = actor_id(repo, client, info["session"])
-            if command:
+            if call:
                 scoped["paths"] = _unrecorded(db, scoped["paths"])
             if event == "SessionEnd":
                 # T3 stops the process of a quiet conversation and starts it again with the next message.
@@ -534,6 +547,8 @@ def handle(client, payload, *, deliver=None):
         if not selected:
             return {}
         db, who, reply, pending = selected
+        if payload.get("hook_event_name") == "PostToolUseFailure":
+            reply = after_failure(reply)
         if pending:
             # Flush a protocol reply before marking notices. Duplicates are
             # preferable to losing the only warning when a hook is interrupted.
@@ -541,7 +556,10 @@ def handle(client, payload, *, deliver=None):
                 deliver(reply)
             with db.transaction():
                 for _, key, seconds in pending:
-                    db.notify_once(who, key, seconds)
+                    if key.startswith("sent:"):
+                        delivered(db, key[5:])
+                    else:
+                        db.notify_once(who, key, seconds)
         return reply
 
 
@@ -690,7 +708,7 @@ def _record(db, who, client, info, lineage, pending):
                 notices = []
                 _, _, held = _messages(db, who, event, row, [], notices, deletes, touched=set(files))
                 if held:
-                    pending.extend(n for n in notices if n[1].startswith("held:"))
+                    pending.extend(n for n in notices if n[1].startswith("sent:"))
                     return hold(client, event, held)
             return {}
         if event == "PreInvocation":
@@ -708,7 +726,7 @@ def _record(db, who, client, info, lineage, pending):
         touched=set(files),
     )
     if held:
-        pending[:] = [n for n in pending if n[1].startswith("held:")]
+        pending[:] = [n for n in pending if n[1].startswith("sent:")]
         return hold(client, event, held)
     return render(client, event, context, notice)
 

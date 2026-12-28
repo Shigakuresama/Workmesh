@@ -44,13 +44,15 @@ Queremos que quien usa los chats decida cuando dos conversaciones se cruzan. Ant
 | Carpetas cercanas, títulos parecidos, ramas o cambios sin autor conocido | Aviso, sin caja |
 | Una conversación y los ayudantes que ella misma lanzó | Nada. Se coordinan entre ellas |
 
-**Cómo llega.** La caja sale con el resultado de `workmesh_plan`, con el siguiente mensaje de la persona o al ir a editar. Si el agente intenta editar esa parte sin haber preguntado, Workmesh retiene esa edición una sola vez. Repetirla funciona, así que un fallo nunca deja el trabajo bloqueado.
+**Cómo llega.** La caja sale con el resultado de `workmesh_plan`, con el siguiente mensaje de la persona o al ir a editar. Si el agente intenta editar esa parte sin haber preguntado, Workmesh retiene esa edición una sola vez. Repetirla funciona, así que un fallo nunca deja el trabajo bloqueado. Si la persona pidió que no le pregunten, el agente toma la opción recomendada, la registra y lo cuenta en su respuesta.
 
-**Una sola vez.** Cada par de chats recibe una pregunta por asunto al día, aunque aparezcan más archivos. Si tres chats tocan el mismo archivo, la caja nombra a los otros dos. El otro chat avisa de que ya se está preguntando y, cuando hay respuesta, la lee y la sigue aunque el cruce haya desaparecido.
+**Una sola vez.** Un chat muestra una caja a la vez. Cada par de chats recibe una pregunta por asunto al día, aunque aparezcan más archivos, y una respuesta solo cierra lo que la caja mostró. Si alguien no está de acuerdo en el otro chat, la objeción vuelve al que preguntó. Si tres chats tocan el mismo archivo, la caja nombra a los otros dos. El otro chat avisa de que ya se está preguntando y, cuando hay respuesta, la lee y la sigue aunque el cruce haya desaparecido.
 
-**Cambios desde la terminal.** Claude cambia la mayoría de los archivos con comandos y no con su herramienta de edición. Después de un comando que puede escribir, Workmesh mira qué archivos sin commit cambiaron en los últimos diez minutos, en la carpeta actual y en los worktrees que nombra el comando, y los registra como trabajo de esa conversación. Si coinciden con otra, la caja sale en ese momento. El comando nunca se guarda. Los de solo lectura salen antes de consultar Git.
+**Cambios desde la terminal.** Claude cambia la mayoría de los archivos con comandos y no con su herramienta de edición. Después de un comando que puede escribir, Workmesh mira qué archivos sin commit se escribieron mientras corría, en la carpeta actual y en los worktrees que nombra, y los registra como trabajo de esa conversación. Si coinciden con otra, la caja sale en ese momento. El comando nunca se guarda. Los de solo lectura salen antes de consultar Git.
 
 **Trabajo ya integrado.** Si la rama base ya contiene la versión de un archivo que dejó un chat, ese chat deja de contar para ese archivo aunque siga abierto en T3.
+
+**Apagarlas.** `printf '%s' '{"questions":false}' | workmesh config` vuelve a los avisos sin caja en ese proyecto.
 
 **Límites.** El agente muestra la caja con su propia herramienta: `AskUserQuestion`, `request_user_input_async` o `ask_question`. T3 acepta solas las peticiones de un servidor MCP cuando Codex tiene acceso completo, por eso Workmesh no abre la caja directamente. En Codex y Antigravity solo se observan las herramientas de edición y los planes. Un archivo borrado desde la terminal tampoco se detecta.
 

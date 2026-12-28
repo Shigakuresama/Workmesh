@@ -316,9 +316,10 @@ class Store:
             "enabled",
             "base",
             "guard",
+            "questions",
         }:
-            raise ValueError("Use only ttl, exclude, enabled, base and guard")
-        for name in ("enabled", "guard"):
+            raise ValueError("Use only ttl, exclude, enabled, base, guard and questions")
+        for name in ("enabled", "guard", "questions"):
             if name in changes and not isinstance(changes[name], bool):
                 raise ValueError("Expected true or false")
         if "ttl" in changes and (type(changes["ttl"]) is not int or not 60 <= changes["ttl"] <= DAY):
@@ -343,6 +344,7 @@ class Store:
                 "AND key NOT GLOB 'discussion:*' AND key NOT GLOB 'delivery:*' AND key NOT GLOB 'question:*'"
             )
             if "exclude" in changes:
+                self.db.execute("DELETE FROM cache WHERE key GLOB 'question:*'")
                 paths = self.db.execute(
                     "SELECT path FROM touches UNION SELECT source FROM declarations WHERE source != ''"
                 )
@@ -562,6 +564,9 @@ class Store:
                     (actor,),
                 )
                 self.db.execute("DELETE FROM notices WHERE actor=?", (actor,))
+                # A new task in the same conversation. Its open questions and replies still belong to it.
+                before = json.loads(old["details"]) if old else {}
+                details = {**{k: before[k] for k in ("lineage", "family") if k in before}, **(details or {})}
                 old = None
             prior = old or {}
             state = status or prior.get("status", "active")

@@ -168,7 +168,12 @@ def text_coordination(action, data):
             out.append(f"    {note['body']}")
         return "\n".join(out)
     if action == "discuss":
-        out = [f"Workmesh · #{data['case']} · {STEPS[data['next']]}", f"Consulta de {data['asker']}"]
+        out = [f"Workmesh · #{data['case']} · {STEPS[data['next']]}"]
+        if "asker" in data:
+            out.append(f"Consulta de {data['asker']}")
+        else:
+            here = data["asked_in"] == "this conversation"
+            out.append(f"Preguntado en {'esta conversación' if here else 'la otra conversación'}")
         if data.get("review_source"):
             out.append("Se pidió revisar la fuente vigente antes de consultar al usuario.")
         if data.get("stale"):
@@ -186,6 +191,8 @@ def text_coordination(action, data):
         out.append("Continuar el trabajo independiente. El aviso no concede permisos.")
     else:
         out = [f"Workmesh · {data['id']} · {data['branch']} · {PHASES[data['status']]}"]
+        if data.get("question"):
+            out.append(data["question"])
         for item in data["related"]:
             label = "Documento citado" if item["code"] == "source-rule" else _name(item["peer"], item)
             topic = TOPIC.get(item["code"], item["code"])

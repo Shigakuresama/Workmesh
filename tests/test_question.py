@@ -4,15 +4,19 @@ import json
 import os
 import time
 from contextlib import closing
+from unittest.mock import patch
 
 from support import Conversations, put
 from test_hooks import event
 
+import workmesh.git as git_module
+from workmesh import question
 from workmesh.git import Repo
 from workmesh.hook import handle
 from workmesh.mcp import dispatch
-from workmesh.question import routine
-from workmesh.service import publish
+from workmesh.question import reserve_delivery, routine
+from workmesh.report import text_coordination
+from workmesh.service import publish, session_nodes
 from workmesh.shell import writes
 from workmesh.state import Store, actor_id
 
@@ -57,6 +61,18 @@ class QuestionTest(Conversations):
         with self.store() as db:
             return dispatch(db, "workmesh_discuss", {"actor": actor, "case": case, **args})
 
+    @staticmethod
+    def case(plan):
+        return plan["question"].split("Workmesh question ")[1][:16]
+
+    def shift(self, field, seconds, drop=()):
+        """Age a moment that the open questions keep."""
+        with self.store() as db:
+            for key, data in db.db.execute("SELECT key,data FROM cache WHERE key GLOB 'question:*'").fetchall():
+                row = {k: v for k, v in json.loads(data).items() if k not in drop}
+                row[field] = row.get(field, 0) - seconds
+                db.db.execute("UPDATE cache SET data=? WHERE key=?", (json.dumps(row), key))
+
     def test_the_second_plan_on_a_file_gets_one_ready_question(self):
         _, first = self.join("one")
         _, second = self.join("two")
@@ -100,7 +116,7 @@ class QuestionTest(Conversations):
     def test_the_other_chat_learns_the_reply_even_without_an_overlap(self):
         other, _ = self.join("one")
         actor, plan = self.join("two")
-        case = plan["question"].split("Workmesh question ")[1][:16]
+        case = self.case(plan)
         self.assertEqual(self.discuss(actor, case)["next"], "ask")
         self.assertEqual(self.discuss(other, case)["next"], "pending")
         self.discuss(actor, case, answer="Lo hace el otro chat")
@@ -114,7 +130,7 @@ class QuestionTest(Conversations):
     def test_a_decided_pair_is_not_asked_again_that_day(self):
         self.join("one", paths=("common.ts", "more.ts"))
         actor, plan = self.join("two")
-        self.discuss(actor, plan["question"].split("Workmesh question ")[1][:16], answer="Seguir los dos")
+        self.discuss(actor, self.case(plan), answer="Seguir los dos")
         self.age(3600)
         self.assertNotIn("question", self.join("two", paths=("common.ts", "more.ts"))[1])
         self.assertFalse(self.held(self.edit("two")))
@@ -124,16 +140,15 @@ class QuestionTest(Conversations):
         other, _ = self.join("one")
         _, plan = self.join("two")
         with self.assertRaises(ValueError):
-            self.discuss(other, plan["question"].split("Workmesh question ")[1][:16], answer="No")
+            self.discuss(other, self.case(plan), answer="No")
 
     def test_an_unanswered_question_returns_with_the_next_message(self):
         self.join("one")
         self.join("two")
+        self.assertNotIn("exactly this input", self.prompt("two"))
+        self.shift("sent", 1000)
         self.assertIn("exactly this input", self.prompt("two"))
         self.assertNotIn("exactly this input", self.prompt("two"))
-        with self.store() as db:
-            db.db.execute("UPDATE notices SET seen=seen-1000")
-        self.assertIn("exactly this input", self.prompt("two"))
 
     def test_a_settled_chat_leaves_nothing_to_ask(self):
         self.join("one")
@@ -151,7 +166,7 @@ class QuestionTest(Conversations):
         self.assertIn("«Página de Usuario»", text)
         self.assertIn("«RentCast en el mapa»", text)
         self.assertIn("también están cambiando common.ts", text)
-        case = plan["question"].split("Workmesh question ")[1][:16]
+        case = self.case(plan)
         self.discuss(actor, case, answer="Seguir los tres")
         self.assertEqual(self.discuss(first, case)["answer"], "Seguir los tres")
         self.assertFalse(self.held(self.edit("three")))
@@ -178,13 +193,131 @@ class QuestionTest(Conversations):
         self.settle("one", time.time() + 1)
         self.assertNotIn("question", self.join("two")[1])
 
+    def test_a_person_who_is_away_does_not_stop_the_work(self):
+        self.join("one")
+        self.assertIn("asked not to be asked now, do not open it", self.join("two")[1]["question"])
+
     def test_a_pair_that_disagrees_and_shares_a_file_gets_one_question(self):
         self.join("one", propose={"order.submit": "manual"})
         actor, plan = self.join("two", propose={"order.submit": "on-save"})
         self.assertIn("no coinciden en order.submit", plan["question"])
-        self.discuss(actor, plan["question"].split("Workmesh question ")[1][:16], answer="Decidirlo después")
+        self.discuss(actor, self.case(plan), answer="Decidirlo después")
         self.assertFalse(self.held(self.edit("two")))
         self.assertFalse(self.held(self.edit("one")))
+
+    def test_only_what_the_box_shows_counts_as_asked(self):
+        self.join("one", propose={"orders": "v1", "billing": "v1"})
+        self.thread("other", title="Otro archivo")
+        self.join("other", paths=("else.ts",))
+        actor, plan = self.join("two", paths=("else.ts",), propose={"orders": "v2", "billing": "v2"})
+        # Nobody has asked about this file yet, so the third chat can ask instead of waiting for nothing.
+        seen, told = [], self.prompt("other")
+        self.assertIn("también está cambiando else.ts", told)
+        for _ in range(3):
+            seen.append(self.call(plan["question"])["questions"][0]["question"])
+            self.discuss(actor, self.case(plan), answer="Lo de este chat")
+            heard = self.prompt("two")
+            if "exactly this input" not in heard:
+                break
+            plan = {"question": json.loads(heard)["hookSpecificOutput"]["additionalContext"]}
+        self.assertEqual(len(seen), 2)
+        for part in ("no coinciden en billing", "no coinciden en orders"):
+            self.assertEqual(sum(part in text for text in seen), 1, part)
+
+    def test_every_value_of_a_disagreement_is_an_option(self):
+        self.join("one", paths=(), propose={"orders": "v1"})
+        self.join("two", paths=(), propose={"orders": "v1"})
+        self.thread("three", title="Tercera")
+        self.thread("four", title="Cuarta")
+        self.join("three", paths=(), propose={"orders": "v3"})
+        box = self.call(self.join("four", paths=(), propose={"orders": "v4"})[1]["question"])["questions"][0]
+        self.assertEqual({o["label"] for o in box["options"]}, {"v4", "v1", "v3", "Decidirlo después"})
+
+    def test_a_question_that_was_never_shown_moves_to_the_other_chat(self):
+        self.join("one")
+        self.join("two")
+        self.assertNotIn("exactly this input", self.prompt("one"))
+        self.shift("at", 60, drop=("sent",))
+        self.assertIn("exactly this input", self.prompt("one"))
+
+    def test_the_ordinary_case_and_the_box_share_one_reply(self):
+        other, _ = self.join("one")
+        actor, plan = self.join("two")
+        ordinary = next(item["case"] for item in plan["related"] if item.get("case"))
+        self.assertNotEqual(ordinary, self.case(plan))
+        self.assertEqual(self.discuss(actor, ordinary)["next"], "ask")
+        self.discuss(actor, self.case(plan), answer="Seguir en paralelo")
+        self.assertEqual(self.discuss(actor, ordinary)["answer"], "Seguir en paralelo")
+        with self.assertRaises(ValueError):
+            self.discuss(actor, self.case(plan), answer="Otra cosa")
+        self.discuss(other, self.case(plan), concern="Aquí no sirve")
+        self.assertIn("Hay desacuerdo", self.prompt("two"))
+        self.assertEqual(
+            self.discuss(actor, self.case(plan))["concerns"], {"the other conversation": "Aquí no sirve"}
+        )
+        self.assertEqual(self.discuss(actor, self.case(plan), reopen=True)["next"], "ask")
+        self.assertEqual(self.discuss(actor, self.case(plan), answer="Otra cosa")["next"], "answered")
+
+    def test_a_held_deletion_does_not_open_a_second_question(self):
+        self.join("one")
+        request = event(self.root, "codex", "two", "PreToolUse", "common.ts", True)
+        held = handle("codex", request)
+        self.assertIn("va a borrar common.ts", json.dumps(held, ensure_ascii=False))
+        self.assertNotIn("exactly this input", self.prompt("one"))
+        self.assertFalse(self.held(self.edit("one")))
+
+    def test_a_new_plan_keeps_the_question_of_its_conversation(self):
+        self.join("one")
+        actor, plan = self.join("two")
+        self.assertNotIn("question", self.join("two", replace=True)[1])
+        self.assertNotIn("exactly this input", self.prompt("two"))
+        self.assertEqual(self.discuss(actor, self.case(plan), answer="Seguir")["next"], "answered")
+
+    def test_two_edits_at_once_are_held_only_once(self):
+        self.join("one")
+        _, plan = self.join("two")
+        with self.store() as db:
+            self.assertEqual([reserve_delivery(db, self.case(plan), hold=True) for _ in "ab"], [True, False])
+
+    def test_old_plans_do_not_ask_from_either_side(self):
+        self.join("one")
+        self.age(25 * 3600)
+        self.assertNotIn("question", self.join("two")[1])
+        self.assertNotIn("exactly this input", self.prompt("one"))
+
+    def test_many_shared_files_cost_few_git_calls(self):
+        names = [f"src/part{n}.ts" for n in range(24)]
+        for name in names:
+            put(self.root, name, "base")
+        self.commit(self.root)
+        trees = [self.tree("left"), self.tree("right")]
+        for session, tree in zip(("one", "two"), trees):
+            for name in names:
+                put(tree, name, "changed in " + session)
+            handle("claude", event(tree, "claude", session, "SessionStart"))
+            with closing(Store(Repo(tree))) as db:
+                publish(db, "claude", session, actor=actor_id(db.repo, "claude", session), paths=names)
+                db.db.execute("UPDATE touches SET mode='edit', meta=json_set(meta,'$.stamp','x')")
+        with closing(Store(Repo(trees[1]))) as db, patch("workmesh.git.git", wraps=git_module.git) as calls:
+            nodes = session_nodes(db)[1]
+            calls.reset_mock()
+            question._merged(db, nodes, set(names))
+        self.assertLess(calls.call_count, 12)
+
+    def test_a_person_at_a_terminal_can_read_the_question_and_its_reply(self):
+        self.join("one")
+        actor, plan = self.join("two")
+        self.assertIn("exactly this input", text_coordination("plan", dict(plan, title="")))
+        reply = self.discuss(actor, self.case(plan), answer="Seguir")
+        self.assertIn("esta conversación", text_coordination("discuss", reply))
+
+    def test_an_excluded_file_leaves_the_questions(self):
+        self.join("one")
+        actor, plan = self.join("two")
+        with self.store() as db:
+            db.configure({"exclude": ["common.ts"]})
+        with self.assertRaises(ValueError):
+            self.discuss(actor, self.case(plan))
 
     def test_opposite_proposals_ask_with_both_values(self):
         self.join("one", paths=(), propose={"order.submit": "manual"})
@@ -193,18 +326,34 @@ class QuestionTest(Conversations):
         self.assertIn("order.submit", box["question"])
         self.assertEqual([o["label"] for o in box["options"]][:2], ["on-save", "manual"])
 
-    def shell(self, session, command, root=None):
+    def shell(self, session, command, root=None, event="PostToolUse", lasted=400):
         return handle(
             "claude",
             {
                 "session_id": session,
-                "hook_event_name": "PostToolUse",
+                "hook_event_name": event,
                 "cwd": str(root or self.root),
                 "tool_name": "Bash",
                 "tool_input": {"command": command},
                 "tool_response": {"stdout": "error: a later step failed"},
+                "duration_ms": lasted,
             },
         )
+
+    def test_a_command_never_takes_what_it_did_not_write(self):
+        self.join("one")
+        file = put(self.root, "common.ts", "written by a person")
+        os.utime(file, (time.time() - 20,) * 2)
+        self.assertEqual(self.shell("two", "python --version"), {})
+        self.assertIn("block", str(self.shell("two", "python slow.py", lasted=60_000)))
+
+    def test_a_command_that_fails_can_still_have_changed_a_file(self):
+        self.join("one")
+        put(self.root, "common.ts", "changed before the tests failed")
+        reply = self.shell("two", "python fix.py && npm test", event="PostToolUseFailure")
+        self.assertEqual(reply["hookSpecificOutput"]["hookEventName"], "PostToolUseFailure")
+        self.assertIn("exactly this input", reply["hookSpecificOutput"]["additionalContext"])
+        self.assertNotIn("decision", reply)
 
     def test_a_change_from_the_terminal_asks_right_after_it(self):
         self.join("one")
@@ -256,6 +405,22 @@ class QuestionTest(Conversations):
         put(self.root, "common.ts", "finished")
         self.commit(self.root)
         self.assertNotIn("question", self.join("two")[1])
+
+    def test_the_boxes_can_be_turned_off(self):
+        with self.store() as db:
+            db.configure({"questions": False})
+        self.join("one")
+        self.assertNotIn("question", self.join("two")[1])
+        self.assertFalse(self.held(self.edit("two")))
+
+    def test_the_reply_also_reaches_the_inbox_with_its_channel(self):
+        other, _ = self.join("one")
+        actor, plan = self.join("two")
+        self.discuss(actor, self.case(plan), answer="Seguir en paralelo", channel="mobile")
+        with self.store() as db:
+            [note] = db.inbox(other)
+        self.assertIn("Seguir en paralelo", note["body"])
+        self.assertEqual(note["origin"]["channel"], "mobile")
 
     def test_without_t3_two_terminals_still_get_the_question(self):
         self.base.unlink()

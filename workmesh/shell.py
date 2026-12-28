@@ -8,7 +8,8 @@ import time
 from pathlib import Path
 
 SHELLS = ("Bash", "PowerShell")
-RECENT = 600
+# From the end of a command until this check, with a slow start of the hook.
+SLACK = 3
 # Deliberately broad. A false match costs one status check, and a miss hides somebody's work.
 WRITES = re.compile(
     r"(?<![0-9&=-])>{1,2}(?!\s*(?:/dev/null|&|\())"
@@ -23,13 +24,15 @@ def writes(command):
 
 
 def ran(client, payload):
-    """The command of a finished terminal call. It is searched for paths here and never stored."""
-    if client != "claude" or payload.get("hook_event_name") != "PostToolUse":
+    """A finished command that can write, and its seconds. It is searched for paths and never stored."""
+    if client != "claude" or payload.get("hook_event_name") not in ("PostToolUse", "PostToolUseFailure"):
         return None
     if payload.get("tool_name") not in SHELLS or not isinstance(payload.get("tool_input"), dict):
         return None
-    command = payload["tool_input"].get("command")
-    return command if isinstance(command, str) and writes(command) else None
+    command, lasted = payload["tool_input"].get("command"), payload.get("duration_ms")
+    if not isinstance(command, str) or not writes(command):
+        return None
+    return command, lasted / 1000 if isinstance(lasted, (int, float)) and lasted > 0 else 0
 
 
 def _roots(repo, command):
@@ -46,8 +49,8 @@ def _roots(repo, command):
     return list(dict.fromkeys([*named[:2], repo.root]))
 
 
-def changed(repo, command, load):
-    """Files with uncommitted changes that were written in the last minutes, newest first."""
+def changed(repo, command, lasted, load):
+    """Uncommitted files written while the command ran, newest first. Older changes keep no author."""
     found, now = [], time.time()
     for root in _roots(repo, command):
         for name, state in (repo if root == repo.root else load(root)).dirty(timeout=0.5).items():
@@ -57,6 +60,6 @@ def changed(repo, command, load):
                 age = now - (root / name).stat().st_mtime
             except OSError:
                 continue
-            if -5 <= age <= RECENT:
+            if -SLACK <= age <= lasted + SLACK:
                 found.append((age, str(root / name)))
     return [path for _, path in sorted(found)[:24]]
