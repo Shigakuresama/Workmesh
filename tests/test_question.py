@@ -258,6 +258,36 @@ class QuestionTest(Conversations):
         self.thread("four", title="Cuarta")
         self.assertIn("question", self.join("four", paths=(), propose={"orders": "v4"})[1])
 
+    def test_a_new_value_is_a_new_question_unless_the_person_chose_it(self):
+        self.join("one", paths=(), propose={"orders": "v1"})
+        actor, plan = self.join("two", paths=(), propose={"orders": "v2"})
+        self.discuss(actor, self.case(plan), answer="Queda V5 en los dos")
+        self.assertNotIn("question", self.join("two", paths=(), propose={"orders": "v5"})[1])
+        self.assertIn("Aquí: 5", self.join("two", paths=(), propose={"orders": "5"})[1]["question"])
+        self.assertIn("Aquí: v3", self.join("two", paths=(), propose={"orders": "v3"})[1]["question"])
+
+    def test_long_values_are_compared_whole(self):
+        start = "guardar en cada cambio del carrito sin esperar a que nadie pulse "
+        self.assertGreater(len(start), 60)
+        self.join("one", paths=(), propose={"orders": start + "nada"})
+        actor, plan = self.join("two", paths=(), propose={"orders": start + "Pagar"})
+        self.discuss(actor, self.case(plan), answer="Lo de este chat")
+        self.thread("three", title="Tercera")
+        self.assertIn("question", self.join("three", paths=(), propose={"orders": start + "Enviar"})[1])
+
+    def test_a_chat_outside_a_box_never_reads_its_reply(self):
+        self.join("one", paths=(), propose={"orders": "v2"})
+        asker, plan = self.join("two", paths=(), propose={"orders": "v1"})
+        self.discuss(asker, self.case(plan), answer="Queda v2")
+        with self.store() as db:
+            db.configure({"questions": False})
+        self.thread("three", title="Tercera")
+        outside, _ = self.join("three", paths=(), propose={"orders": "v1"})
+        with self.store() as db:
+            seen = dispatch(db, "workmesh_status", {"actor": outside})
+        self.assertNotIn("Queda v2", str(seen))
+        self.assertEqual({a["next"] for a in seen["alerts"]}, {"inform"})
+
     def test_a_question_that_was_never_shown_moves_to_the_other_chat(self):
         self.join("one")
         self.join("two")
@@ -284,6 +314,31 @@ class QuestionTest(Conversations):
         self.assertIn("comparten more.ts", plan["question"])
         self.assertIn("«Página de Usuario» también está cambiando common.ts", self.prompt("two"))
 
+    def test_two_chats_of_a_box_can_still_ask_about_a_file_it_did_not_show(self):
+        with patch("workmesh.mcp.question", return_value={}):
+            self.join("one", paths=("common.ts", "else.ts"))
+            self.join("two", paths=("more.ts", "else.ts"))
+        self.thread("three", title="Tercera")
+        self.assertIn("common.ts, more.ts", self.join("three", paths=("common.ts", "more.ts"))[1]["question"])
+        self.assertIn("«Página de Usuario» también está cambiando else.ts", self.prompt("two"))
+
+    def test_many_closed_chats_do_not_hide_the_one_that_asked(self):
+        with patch("workmesh.mcp.question", return_value={}):
+            reader, _ = self.join("one")
+        actor, plan = self.join("two")
+        self.thread("three", title="Tercera")
+        self.join("three")
+        with self.store() as db:
+            row = dict(db.get(actor))
+            marks = ",".join("?" * len(row))
+            for i in range(140):
+                values = {**row, "id": f"{i:016x}", "status": "done", "seen": row["seen"] + 5}
+                db.db.execute(f"INSERT INTO sessions({','.join(values)}) VALUES({marks})", [*values.values()])
+            for name in (reader, actor_id(db.repo, "claude", "three")):
+                db.db.execute("UPDATE sessions SET seen=seen+9 WHERE id=?", (name,))
+        self.prompt("one")
+        self.assertEqual(self.discuss(actor, self.case(plan))["next"], "ask")
+
     def test_a_chat_that_asked_while_another_was_reading_is_not_taken_for_closed(self):
         with patch("workmesh.mcp.question", return_value={}):
             self.join("one")
@@ -297,9 +352,13 @@ class QuestionTest(Conversations):
 
     def test_the_ordinary_case_and_the_box_share_one_reply(self):
         other, _ = self.join("one")
-        actor, plan = self.join("two")
+        with patch("workmesh.mcp.question", return_value={}):
+            actor, plan = self.join("two")
         ordinary = next(item["case"] for item in plan["related"] if item.get("case"))
+        plan = self.join("two")[1]
         self.assertNotEqual(ordinary, self.case(plan))
+        # From here on, reports lead to the box.
+        self.assertEqual({item["case"] for item in plan["related"]}, {self.case(plan)})
         self.assertEqual(self.discuss(actor, ordinary)["next"], "ask")
         self.discuss(actor, self.case(plan), answer="Seguir en paralelo")
         self.assertEqual(self.discuss(actor, ordinary)["answer"], "Seguir en paralelo")

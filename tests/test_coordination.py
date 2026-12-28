@@ -328,7 +328,9 @@ class CoordinationTest(Project):
         self.assertEqual(alerts[1]["code"], "same-path")
         case = alerts[0]["case"]
         self.assertEqual(tool(peer, "discuss", actor=b, case=case)["structuredContent"]["next"], "ask")
-        self.assertTrue(tool(self.root, "discuss", actor=b, case=case)["isError"])
+        # A conversation reads its box from any of its worktrees. It publishes only from its own.
+        self.assertEqual(tool(self.root, "discuss", actor=b, case=case)["structuredContent"]["next"], "ask")
+        self.assertTrue(tool(self.root, "plan", actor=b, alias="Otro")["isError"])
         self.assertEqual(
             tool(self.root, "discuss", actor=a, case=case)["structuredContent"]["next"], "pending"
         )
