@@ -552,7 +552,7 @@ class CoordinationTest(Project):
         b = publish(self.db, "codex", "east")["id"]
         data = self.cli(b, "update", "common.ts", "--alias", "Amelia")
         summary = text_coordination("update", data)
-        for expected in ("Este (Codex", "mismo archivo", "common.ts", "Avisar y coordinar"):
+        for expected in ("Este (Codex", "mismo archivo", "common.ts", "Consulta en curso"):
             self.assertIn(expected, summary)
         status = text_status(report(self.db, b, quick=True))
         self.assertIn("Amelia (Codex", status)

@@ -11,7 +11,7 @@ from .git import GitError, Repo, valid_ref
 from .intent import branch_notes, references, topic_terms
 from .origins import source as input_source
 from .privacy import current_stamp, digest, label, public_note, safe_path
-from .question import case_for, delivered, order, reserve_delivery, review, settle
+from .question import asked, delivered, order, reserve_delivery, review, settle, told
 from .snapshot import _ref_node, describe, snapshot
 from .state import KINDS, actor_id
 
@@ -382,7 +382,7 @@ def feedback(db, actor):
                 if k in event
             },
         }
-        for event in advise(db, evaluated["alerts"], actors)
+        for event in told(db, advise(db, evaluated["alerts"], actors), by_id)
         if event["code"] != "import"
     ]
 
@@ -432,8 +432,8 @@ def discuss(db, actor, case, answer=None, concern=None, channel=None, speaker=No
         view = project_graphs(db, actors)
         if not view["coverage"]["discarded"]:
             item = matching(view["graph"])
-    if item and (asked := case_for(db, item, {n["id"]: n for n in actors})):
-        return settle(db, actor, asked, answer, concern, channel, speaker, reopen=reopen)
+    if item and (box := asked(db, item, {n["id"]: n for n in actors})):
+        return settle(db, actor, box, answer, concern, channel, speaker, reopen=reopen)
     if item:
         return coordinate(
             db, actor, case, item, sessions, answer, concern, channel, speaker, reopen=reopen
@@ -572,7 +572,7 @@ def report(
         graph = index["graph"]
         snap["partial"] |= index["partial"]
     evaluation = evaluate(nodes, focus, graph)
-    advise(db, evaluation["alerts"], nodes)
+    told(db, advise(db, evaluation["alerts"], nodes), {n["id"]: n for n in nodes})
     # Keep an unfocused dashboard limited to state. Only a participating
     # session needs the human reply or the reason for an objection.
     for item in evaluation["alerts"]:

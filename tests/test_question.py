@@ -48,6 +48,11 @@ class QuestionTest(Conversations):
             handle(client, event(self.root, client, session, "UserPromptSubmit")), ensure_ascii=False
         )
 
+    def delete(self, session, path):
+        return json.dumps(
+            handle("codex", event(self.root, "codex", session, "PreToolUse", path, True)), ensure_ascii=False
+        )
+
     @staticmethod
     def held(reply):
         return reply.get("hookSpecificOutput", reply).get("permissionDecision", reply.get("decision")) == "deny"
@@ -61,6 +66,11 @@ class QuestionTest(Conversations):
         with self.store() as db:
             return dispatch(db, "workmesh_discuss", {"actor": actor, "case": case, **args})
 
+    def steps(self, actor):
+        """What a report says about each finding of this session with another one."""
+        with self.store() as db:
+            return {a["next"] for a in dispatch(db, "workmesh_status", {"actor": actor})["alerts"]}
+
     @staticmethod
     def case(plan):
         return plan["question"].split("Workmesh question ")[1][:16]
@@ -68,7 +78,7 @@ class QuestionTest(Conversations):
     def shift(self, field, seconds, drop=()):
         """Age a moment that the open questions keep."""
         with self.store() as db:
-            for key, data in db.db.execute("SELECT key,data FROM cache WHERE key GLOB 'question:*'").fetchall():
+            for key, data in db.db.execute("SELECT key,data FROM cache WHERE key GLOB 'box:*'").fetchall():
                 row = {k: v for k, v in json.loads(data).items() if k not in drop}
                 row[field] = row.get(field, 0) - seconds
                 db.db.execute("UPDATE cache SET data=? WHERE key=?", (json.dumps(row), key))
@@ -234,12 +244,56 @@ class QuestionTest(Conversations):
         box = self.call(self.join("four", paths=(), propose={"orders": "v4"})[1]["question"])["questions"][0]
         self.assertEqual({o["label"] for o in box["options"]}, {"v4", "v1", "v3", "Decidirlo después"})
 
+    def test_the_same_disagreement_is_asked_in_one_chat(self):
+        self.join("one", paths=(), propose={"orders": "v2"})
+        asker, plan = self.join("two", paths=(), propose={"orders": "v1"})
+        self.thread("three", title="Tercera")
+        late, other = self.join("three", paths=(), propose={"orders": "v1"})
+        self.assertNotIn("question", other)
+        self.assertIn("«RentCast en el mapa» ya está preguntando cómo seguir con orders", self.prompt("three"))
+        self.assertEqual(self.discuss(late, self.case(plan))["next"], "pending")
+        self.discuss(asker, self.case(plan), answer="Queda v2")
+        self.assertIn("ya se decidió cómo seguir con orders", self.prompt("three"))
+        # Another value was not in that box, so somebody has to ask about it.
+        self.thread("four", title="Cuarta")
+        self.assertIn("question", self.join("four", paths=(), propose={"orders": "v4"})[1])
+
     def test_a_question_that_was_never_shown_moves_to_the_other_chat(self):
         self.join("one")
         self.join("two")
         self.assertNotIn("exactly this input", self.prompt("one"))
-        self.shift("at", 60, drop=("sent",))
+        self.shift("at", 60, drop=("sent", "leased"))
         self.assertIn("exactly this input", self.prompt("one"))
+
+    def test_a_hold_that_was_cut_off_does_not_silence_the_next_file(self):
+        self.join("one")
+        self.thread("three", title="Tercera")
+        self.join("three", paths=("more.ts",))
+        self.assertTrue(self.held(self.edit("two")))
+        self.shift("at", 60, drop=("sent", "leased", "held"))
+        reply = self.edit("two", "more.ts")
+        self.assertTrue(self.held(reply), reply)
+        self.assertIn("more.ts", json.dumps(reply))
+
+    def test_a_disagreement_says_nothing_about_the_files_of_two_other_chats(self):
+        with patch("workmesh.mcp.question", return_value={}):
+            self.join("one", paths=("common.ts", "more.ts"), propose={"orders": "v1"})
+            self.join("two", propose={"orders": "v1"})
+        self.thread("three", title="Tercera")
+        plan = self.join("three", paths=("more.ts",), propose={"orders": "v3"})[1]
+        self.assertIn("comparten more.ts", plan["question"])
+        self.assertIn("«Página de Usuario» también está cambiando common.ts", self.prompt("two"))
+
+    def test_a_chat_that_asked_while_another_was_reading_is_not_taken_for_closed(self):
+        with patch("workmesh.mcp.question", return_value={}):
+            self.join("one")
+            reader, _ = self.join("two")
+        self.thread("three", title="Tercera")
+        with self.store() as db:
+            before = {n["id"]: n for n in session_nodes(db)[1]}
+            actor, plan = self.join("three")
+            question.review(db, reader, [], before)
+        self.assertEqual(self.discuss(actor, self.case(plan))["next"], "ask")
 
     def test_the_ordinary_case_and_the_box_share_one_reply(self):
         other, _ = self.join("one")
@@ -249,9 +303,11 @@ class QuestionTest(Conversations):
         self.assertEqual(self.discuss(actor, ordinary)["next"], "ask")
         self.discuss(actor, self.case(plan), answer="Seguir en paralelo")
         self.assertEqual(self.discuss(actor, ordinary)["answer"], "Seguir en paralelo")
+        self.assertEqual(self.steps(actor), {"answered"})
         with self.assertRaises(ValueError):
             self.discuss(actor, self.case(plan), answer="Otra cosa")
         self.discuss(other, self.case(plan), concern="Aquí no sirve")
+        self.assertEqual(self.steps(actor), {"contested"})
         self.assertIn("Hay desacuerdo", self.prompt("two"))
         self.assertEqual(
             self.discuss(actor, self.case(plan))["objections"],
@@ -330,6 +386,39 @@ class QuestionTest(Conversations):
         self.discuss(actor, self.case({"question": held}), answer="No borrarlo todavía")
         self.assertTrue(self.held(self.edit("two", "more.ts", "codex")))
 
+    def test_a_second_deletion_asks_only_about_its_own_file(self):
+        self.join("one", paths=("common.ts", "more.ts"))
+        first = json.loads(self.delete("two", "common.ts"))["hookSpecificOutput"]["permissionDecisionReason"]
+        with self.store() as db:
+            actor = actor_id(db.repo, "codex", "two")
+        self.discuss(actor, self.case({"question": first}), answer="Borrarlo")
+        (self.root / "common.ts").unlink()
+        handle("codex", event(self.root, "codex", "two", "PostToolUse", "common.ts", True))
+        self.assertIn("va a borrar more.ts y", self.delete("two", "more.ts"))
+        self.assertEqual(self.discuss(actor, self.case({"question": first}))["items"], ["common.ts"])
+
+    def test_a_reply_by_hand_about_edits_does_not_allow_a_deletion(self):
+        self.join("one")
+        with patch("workmesh.mcp.question", return_value={}):
+            actor, plan = self.join("two", "codex")
+        ordinary = next(item["case"] for item in plan["related"] if item.get("case"))
+        self.assertEqual(self.discuss(actor, ordinary)["next"], "ask")
+        self.discuss(actor, ordinary, answer="Los dos pueden editar")
+        self.assertFalse(self.held(self.edit("two", client="codex")))
+        self.assertIn("va a borrar common.ts", self.delete("two", "common.ts"))
+
+    def test_a_reply_by_hand_stays_when_a_box_asks_about_another_file(self):
+        with patch("workmesh.mcp.question", return_value={}):
+            self.join("one", paths=("common.ts", "more.ts"))
+            actor, plan = self.join("two")
+        ordinary = next(item["case"] for item in plan["related"] if item.get("case"))
+        self.discuss(actor, ordinary)
+        self.discuss(actor, ordinary, answer="A mano")
+        plan = self.join("two", paths=("common.ts", "more.ts"))[1]
+        self.assertIn("cambiando more.ts", plan["question"])
+        self.discuss(actor, self.case(plan), answer="Con la caja")
+        self.assertEqual(self.discuss(actor, ordinary)["answer"], "A mano")
+
     def test_a_peer_with_files_in_two_worktrees(self):
         tree = self.tree()
         self.join("one", paths=("common.ts",))
@@ -404,6 +493,13 @@ class QuestionTest(Conversations):
             db.configure({"exclude": ["common.ts"]})
         with self.assertRaises(ValueError):
             self.discuss(actor, self.case(plan))
+
+    def test_an_excluded_file_keeps_a_disagreement_about_a_name(self):
+        self.join("one", paths=(), propose={"session.expiry": "30m"})
+        actor, plan = self.join("two", paths=(), propose={"session.expiry": "60m"})
+        with self.store() as db:
+            db.configure({"exclude": ["unrelated.ts"]})
+        self.assertEqual(self.discuss(actor, self.case(plan))["next"], "ask")
 
     def test_opposite_proposals_ask_with_both_values(self):
         self.join("one", paths=(), propose={"order.submit": "manual"})

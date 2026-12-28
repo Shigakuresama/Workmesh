@@ -19,7 +19,7 @@ from .coordination import CLIENT, LEASE, advise, alias_for, banner, notice_key
 from .git import GitError, Repo
 from .origins import CHANNELS, ask, capture, shown
 from .privacy import current_stamp, digest, encode, safe_path
-from .question import decided, delivered, named, order, peer_names, reserve_delivery, review, subject
+from .question import decided, delivered, named, order, peer_names, reserve_delivery, review
 from .service import paths_in, reconcile, session_nodes
 from .snapshot import QUICK_FILES, _ref_node, describe, snapshot, tree_state
 from .shell import changed, ran
@@ -374,15 +374,15 @@ def _messages(
         claim=event in ASKING,
         touched=set(touched) if changing else None,
     ):
-        items = {item for part in entry["about"] for item in part["items"]}
+        items = {part["item"] for part in entry["about"]}
         covered.update(*(part["seen"] for part in entry["about"]))
         if entry["state"] == "asked" and due("asked:" + entry["id"], DAY, first=True):
             urgent.append(
                 f"asked {entry['id']}: the other conversation is asking its user about this part. "
                 "Leave it as it is and go on with the rest."
             )
-            other, what = subject(db, entry)
-            news = f"Workmesh · {other} ya está preguntando cómo seguir con {what}."
+            other = " y ".join(peer_names(db, entry["peers"])) or "Otra conversación"
+            news = f"Workmesh · {other} ya está preguntando cómo seguir con {named(sorted(items))}."
         if entry["state"] != "ask" or event not in ASKING:
             continue
         if changing and entry["about"][0]["kind"] != "choice" and not touched & items:

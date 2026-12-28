@@ -284,10 +284,11 @@ def run(area, incoming=None, export=False):
             "ui.ts" if i < 2 else "draft.py",
             flag,
             "invoice=" + value,
-        )["id"]
+        )
 
     with ThreadPoolExecutor(max_workers=4) as pool:
-        actors = list(pool.map(plan, range(4)))
+        plans = list(pool.map(plan, range(4)))
+        actors = [reply["id"] for reply in plans]
         require(len(set(actors)) == 4, "Distinct sessions")
 
         def command(i, *args):
@@ -304,8 +305,10 @@ def run(area, incoming=None, export=False):
             "Unstaged layer",
         )
         notice = event(root, "codex", "session0", "UserPromptSubmit")
+        # A session that already received the box hears nothing else about it.
         require(
-            "systemMessage" in notice and "permissionDecision" not in str(notice),
+            ("systemMessage" in notice or "question" in plans[0])
+            and "permissionDecision" not in str(notice),
             "Advisory notification",
         )
         claims = list(pool.map(lambda i: command(i, "discuss", case), range(4)))

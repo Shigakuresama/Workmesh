@@ -341,13 +341,18 @@ class Store:
             # contains source code, and changing a setting cannot settle a dispute.
             self.db.execute(
                 "DELETE FROM cache WHERE key NOT IN ('config','pruned','pulls','index-version','sanitized-lexer') "
-                "AND key NOT GLOB 'discussion:*' AND key NOT GLOB 'delivery:*' AND key NOT GLOB 'question:*'"
+                "AND key NOT GLOB 'discussion:*' AND key NOT GLOB 'delivery:*' AND key NOT GLOB 'box:*'"
             )
             if "exclude" in changes:
-                asked = self.db.execute("SELECT key,data FROM cache WHERE key GLOB 'question:*'").fetchall()
+                asked = self.db.execute("SELECT key,data FROM cache WHERE key GLOB 'box:*'").fetchall()
+                # A disagreement is about a name such as session.expiry, which is not a path.
+                files = {
+                    key: [part["item"] for part in json.loads(data)["about"] if part["kind"] != "choice"]
+                    for key, data in asked
+                }
                 self.db.executemany(
                     "DELETE FROM cache WHERE key=?",
-                    [(k,) for k, data in asked if not all(map(self.visible, json.loads(data)["items"]))],
+                    [(key,) for key, paths in files.items() if not all(map(self.visible, paths))],
                 )
                 paths = self.db.execute(
                     "SELECT path FROM touches UNION SELECT source FROM declarations WHERE source != ''"
